@@ -9,6 +9,7 @@ process.env.DB_PATH = path.join(tmpDir, 'test.db');
 
 import { getGridProgressForProject, saveGridSearchPendingForProject, type GridSearchEntry, type GridTaskPoint } from './db';
 import { collectGridProgress, MAX_POINT_ATTEMPTS } from './grid-progress';
+import { setWrongCityExempt } from './grid-wrong-city-exempt';
 import { fetchOneGridPoint, postGridTaskChunk, postGridTasksQueue } from '@/app/dashboard/local-finder/grid-api';
 import { loadDfsFixture, withTaskId } from './__fixtures__/dfs/load';
 
@@ -95,6 +96,22 @@ describe('collectGridProgress wrong-city and error retries', () => {
 
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); });
   afterEach(() => { vi.useRealTimers(); });
+
+  it('keeps a far result as a normal point for a monitor exempt from the wrong-city check', async () => {
+    setWrongCityExempt(['grid-kg'], 'centered far from any clinic', true);
+    try {
+      saveGridSearchPendingForProject('default', kgEntry, [task()]);
+      const dfs = stubDfs({ p1: bad.body });
+      vi.setSystemTime(t0 + 2 * MIN);
+      expect((await collect()).status).toBe('done');
+      const [point] = progress().results;
+      expect(point.failed).toBeUndefined();
+      expect(point.rechecks).toBeUndefined();
+      expect(dfs.posts).toHaveLength(0);
+    } finally {
+      setWrongCityExempt(['grid-kg'], '', false);
+    }
+  });
 
   it('holds a wrong-city point for 5 min, re-posts it, waits 30 min after a 2nd, and fails it after a 3rd', async () => {
     saveGridSearchPendingForProject('default', kgEntry, [task()]);

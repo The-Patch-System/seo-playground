@@ -6,6 +6,7 @@ import { dataForSeoBaseUrl, gridTaskTag, MAX_POINT_ATTEMPTS, repostGridPoint } f
 import { buildGridPoint, classifyRawItems, failedGridPoint, type BuiltPoint, type RawLocalItem } from '@/lib/grid-point-builder';
 import { notifyGridAlert } from '@/lib/grid-alerts';
 import { computedSafety } from '@/lib/grid-safety';
+import { isWrongCityExempt } from '@/lib/grid-wrong-city-exempt';
 
 export { MAX_POINT_ATTEMPTS };
 
@@ -77,7 +78,7 @@ export type GridTaskCheck =
  *   re-posts or fails it
  */
 export async function checkGridTask(
-  task: GridTaskPoint, ctx: { auth: string; target: string; now: number },
+  task: GridTaskPoint, ctx: { auth: string; target: string; now: number; skipLocationCheck?: boolean },
 ): Promise<GridTaskCheck> {
   const stillProcessing = new Set([40602, 40601]);
   const timedOut = () => task.submitted_at !== undefined && ctx.now - task.submitted_at > TASK_PENDING_TIMEOUT_MS;
@@ -109,7 +110,8 @@ export async function checkGridTask(
       return { kind: 'bad', recheck: { task_id: task.task_id, check_url: result.check_url, reason: 'ads_only' } };
     }
     const built = buildGridPoint(task, result.items, ctx.target, { task_id: task.task_id, check_url: result.check_url });
-    if (built.location.wrongCity) {
+    // Patch fork: a monitor exempt from the wrong-city check (grid-wrong-city-exempt.ts) keeps far results.
+    if (built.location.wrongCity && !ctx.skipLocationCheck) {
       return { kind: 'bad', recheck: { task_id: task.task_id, check_url: result.check_url, reason: 'wrong_city', far: built.location.far } };
     }
     return { kind: 'ready', built };
@@ -118,7 +120,9 @@ export async function checkGridTask(
   }
 }
 
-export function checkGridTasks(tasks: GridTaskPoint[], ctx: { auth: string; target: string; now: number }): Promise<GridTaskCheck[]> {
+export function checkGridTasks(
+  tasks: GridTaskPoint[], ctx: { auth: string; target: string; now: number; skipLocationCheck?: boolean },
+): Promise<GridTaskCheck[]> {
   return mapLimited(tasks, TASK_GET_CONCURRENCY, (task) => checkGridTask(task, ctx));
 }
 
@@ -269,7 +273,7 @@ async function collectGridProgressOnce(
   const auth = btoa(`${credentials.login}:${credentials.pass}`);
   const priority = entry.queue_mode === 'priority' ? 'priority' : 'standard';
   const toCheck = progress.pendingTasks.filter((task) => !task.awaiting_retry && task.task_id);
-  const checks = await checkGridTasks(toCheck, { auth, target: entry.target, now });
+  const checks = await checkGridTasks(toCheck, { auth, target: entry.target, now, skipLocationCheck: isWrongCityExempt(entry.series_id) });
   const { ready: readyPoints, pending: pendingTasks, adsOnlyFailed } = await stepGridTasks(
     progress.pendingTasks, new Map(toCheck.map((task, index) => [task, checks[index]])), now,
     async (task) => {
