@@ -23,6 +23,7 @@ import {
 import { notifyGridAlert, type GridAlertKind } from '@/lib/grid-alerts';
 import { checkedSafety, computedSafety, isCompleteGrid, MAX_OTHER_FAILED, type RunSafety } from '@/lib/grid-safety';
 import { reconcileGridPoints } from '@/lib/grid-target';
+import { isWrongCityExempt } from '@/lib/grid-wrong-city-exempt';
 
 export { computedSafety, isCompleteGrid, type RunSafety };
 
@@ -699,7 +700,7 @@ async function collectOne(projectId: string, rescan: RescanRow, auth: string, co
   const tasks = JSON.parse(attempt.task_points) as GridTaskPoint[];
   const collected = JSON.parse(attempt.results) as GridPoint[];
   const toCheck = tasks.filter((t) => !t.awaiting_retry && t.task_id);
-  const checks = await checkGridTasks(toCheck, { auth, target: run.target, now });
+  const checks = await checkGridTasks(toCheck, { auth, target: run.target, now, skipLocationCheck: isWrongCityExempt(run.series_id) });
   const step = await stepGridTasks(tasks, new Map(toCheck.map((t, i) => [t, checks[i]])), now, async (task): Promise<RepostOutcome> => {
     const seq = (task.seq ?? 1) + 1;
     const outcomes = await submitTasks(projectId, run, rescan.attempt, [{ row: task.row, col: task.col, lat: task.lat, lng: task.lng, seq }], auth, 'scanning');

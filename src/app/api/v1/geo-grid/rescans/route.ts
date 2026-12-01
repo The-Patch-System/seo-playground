@@ -4,6 +4,7 @@ import {
   applyRescanAction, getBudget, listExclusions, previewRescan, rescanStatus, setBudgetLimit, setExclusions, startRescan,
   validateSelector, type RescanAction, type RescanSelector,
 } from '@/lib/grid-rescan';
+import { listWrongCityExempt, setWrongCityExempt } from '@/lib/grid-wrong-city-exempt';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,9 @@ export async function GET(request: NextRequest) {
  * - "cancel" | "undo" | "retry": { run_ids } (max 25).
  * - "exclude" | "unexclude": { monitor_ids, reason? } edits the persistent exclude list.
  * - "budget": { limit_usd } sets the shared spend ceiling for all re-scans.
+ * - "wrong_city_exempt" | "wrong_city_unexempt": { monitor_ids, reason? } monitors the wrong-city check
+ *   skips (a grid deliberately centered far from any clinic). Exempting also clears their runs'
+ *   wrong_city_persistent flags.
  */
 export async function POST(request: NextRequest) {
   const denied = requireApiKey(request);
@@ -87,6 +91,14 @@ export async function POST(request: NextRequest) {
       setExclusions(monitorIds, typeof body.reason === 'string' ? body.reason : '', action === 'exclude');
       return NextResponse.json({ exclusions: listExclusions() });
     }
+    case 'wrong_city_exempt':
+    case 'wrong_city_unexempt': {
+      const monitorIds = ids(body.monitor_ids);
+      if (!monitorIds) return bad(`${action} needs monitor_ids.`);
+      const exempt = action === 'wrong_city_exempt';
+      const { cleared } = setWrongCityExempt(monitorIds, typeof body.reason === 'string' ? body.reason : '', exempt);
+      return NextResponse.json({ wrong_city_exempt: listWrongCityExempt(), cleared_flags: cleared });
+    }
     case 'budget': {
       const limit = body.limit_usd;
       if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 0) return bad('limit_usd must be a number >= 0.');
@@ -94,6 +106,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ budget: getBudget() });
     }
     default:
-      return bad('action must be preview, start, cancel, undo, retry, exclude, unexclude or budget.');
+      return bad('action must be preview, start, cancel, undo, retry, exclude, unexclude, wrong_city_exempt, wrong_city_unexempt or budget.');
   }
 }

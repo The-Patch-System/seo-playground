@@ -82,6 +82,11 @@ export function initControlRescanSchema(db: Database.Database): void {
       reason TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS grid_wrong_city_exempt (
+      series_id TEXT PRIMARY KEY,
+      reason TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS grid_rescan_budget (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       limit_usd REAL NOT NULL,
