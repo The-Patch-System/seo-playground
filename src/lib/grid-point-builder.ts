@@ -13,6 +13,42 @@ export const GRID_DEPTH = 30;
  * rank first at every point and the clinic loses its near-office top-3 spots.
  */
 export const GRID_ZOOM = 14;
+/**
+ * Patch fork (test): which Google surface grid points search. `local_finder` (default) is the
+ * "More places" list under a regular Google search; `maps` is Google Maps itself, which is what
+ * Semrush MRT tracks. Set GEO_GRID_SERP=maps on the app service to switch.
+ */
+export function gridSerp(): 'maps' | 'local_finder' {
+  return process.env.GEO_GRID_SERP?.trim() === 'maps' ? 'maps' : 'local_finder';
+}
+
+/**
+ * Patch fork (test): Google Maps results come back as `maps_search` / `maps_paid_item` items with an
+ * address instead of a "City, ST" description. Turn them into the Local Finder shape the rest of the
+ * pipeline expects; Local Finder items pass through unchanged.
+ */
+export function normalizeRawItems(items: unknown[]): RawLocalItem[] {
+  if (gridSerp() !== 'maps') return items as RawLocalItem[];
+  return items.map((raw) => {
+    const item = (raw ?? {}) as Record<string, unknown>;
+    if (item.type !== 'maps_search' && item.type !== 'maps_paid_item') return item as unknown as RawLocalItem;
+    const address = typeof item.address === 'string' ? item.address : '';
+    const place = address.match(/,\s*([^,\d][^,]*?),\s*([A-Z]{2})\s+\d{5}/);
+    return {
+      type: 'local_pack',
+      rank_group: item.rank_group as number,
+      rank_absolute: item.rank_absolute as number | undefined,
+      title: item.title as string | undefined,
+      description: place ? `${place[1].trim()}, ${place[2]}` : null,
+      domain: (item.domain as string | null) ?? null,
+      url: (item.url as string | null) ?? null,
+      cid: (item.cid as string | null) ?? null,
+      is_paid: item.type === 'maps_paid_item' || item.is_paid === true,
+      rating: (item.rating as RawLocalItem['rating']) ?? null,
+    };
+  });
+}
+
 /** Organic listings stored per point. The UI, visibility and MRT (21 = unranked) all assume a top 20. */
 export const GRID_ORGANIC_KEEP = 20;
 

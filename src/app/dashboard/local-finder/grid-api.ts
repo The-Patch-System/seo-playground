@@ -1,5 +1,5 @@
 import type { GridPoint, GridRecheck, GridTaskPoint } from '@/lib/db';
-import { buildGridPoint, classifyRawItems, failedGridPoint, GRID_DEPTH, GRID_ZOOM, type RawLocalItem } from '@/lib/grid-point-builder';
+import { buildGridPoint, classifyRawItems, failedGridPoint, GRID_DEPTH, GRID_ZOOM, gridSerp, normalizeRawItems, type RawLocalItem } from '@/lib/grid-point-builder';
 import { notifyGridAlert } from '@/lib/grid-alerts';
 
 /** Patch fork: a point is posted at most this many times (initial + re-posts) before it is marked failed. */
@@ -73,7 +73,7 @@ async function requestGridPoint(
 ): Promise<{ items: RawLocalItem[]; cost: number; taskId?: string; checkUrl?: string; error?: string }> {
   let res: Response;
   try {
-    res = await fetch(`${dataForSeoBaseUrl()}/v3/serp/google/local_finder/live/advanced`, {
+    res = await fetch(`${dataForSeoBaseUrl()}/v3/serp/google/${gridSerp()}/live/advanced`, {
       method: 'POST',
       headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
       body: JSON.stringify([{
@@ -102,6 +102,7 @@ async function requestGridPoint(
   if (!result || !Array.isArray(result.items)) {
     return { items: [], cost: task.cost ?? 0, taskId: task.id, error: 'malformed result' };
   }
+  result.items = normalizeRawItems(result.items);
   // Patch fork: items with no local_pack listing, or one without a numeric rank_group, are malformed too.
   if (classifyRawItems(result.items) === 'malformed') {
     return { items: [], cost: task.cost ?? 0, taskId: task.id, checkUrl: result.check_url, error: 'malformed result' };
@@ -226,7 +227,7 @@ export async function postGridTaskChunk(
 ): Promise<{ results: GridTaskPostResult[]; error?: string; rejected?: boolean }> {
   let res: Response;
   try {
-    res = await fetch(`${dataForSeoBaseUrl()}/v3/serp/google/local_finder/task_post`, {
+    res = await fetch(`${dataForSeoBaseUrl()}/v3/serp/google/${gridSerp()}/task_post`, {
       method: 'POST',
       headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(requests.map((r) => ({

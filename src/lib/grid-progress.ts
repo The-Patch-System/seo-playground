@@ -3,7 +3,7 @@ import {
   type GridPoint, type GridRecheck, type GridSearchEntry, type GridTaskPoint,
 } from '@/lib/db';
 import { dataForSeoBaseUrl, gridTaskTag, MAX_POINT_ATTEMPTS, repostGridPoint } from '@/app/dashboard/local-finder/grid-api';
-import { buildGridPoint, classifyRawItems, failedGridPoint, type BuiltPoint, type RawLocalItem } from '@/lib/grid-point-builder';
+import { buildGridPoint, classifyRawItems, gridSerp, normalizeRawItems, failedGridPoint, type BuiltPoint, type RawLocalItem } from '@/lib/grid-point-builder';
 import { notifyGridAlert } from '@/lib/grid-alerts';
 import { computedSafety } from '@/lib/grid-safety';
 import { isWrongCityExempt } from '@/lib/grid-wrong-city-exempt';
@@ -87,7 +87,7 @@ export async function checkGridTask(
   // point could stay pending forever.
   const waitOrTimeout = (): GridTaskCheck => (timedOut() ? { kind: 'bad', recheck: { task_id: task.task_id, reason: 'timeout' } } : { kind: 'pending' });
   try {
-    const response = await fetch(`${dataForSeoBaseUrl()}/v3/serp/google/local_finder/task_get/advanced/${task.task_id}`, {
+    const response = await fetch(`${dataForSeoBaseUrl()}/v3/serp/google/${gridSerp()}/task_get/advanced/${task.task_id}`, {
       headers: { Authorization: `Basic ${ctx.auth}` }, signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) return waitOrTimeout();
@@ -101,6 +101,7 @@ export async function checkGridTask(
     if (dfsTask.status_code !== 20000 || !result || !Array.isArray(result.items)) {
       return { kind: 'bad', recheck: { task_id: task.task_id, check_url: result?.check_url, reason: 'task_error' } };
     }
+    result.items = normalizeRawItems(result.items);
     // Patch fork: items with no usable organic listing are not a "not found" either.
     const itemsClass = classifyRawItems(result.items);
     if (itemsClass === 'malformed') {
