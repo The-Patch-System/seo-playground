@@ -1,5 +1,5 @@
 import type { GridPoint, GridRecheck, GridTaskPoint } from '@/lib/db';
-import { buildGridPoint, classifyRawItems, failedGridPoint, GRID_DEPTH, type RawLocalItem } from '@/lib/grid-point-builder';
+import { buildGridPoint, classifyRawItems, failedGridPoint, GRID_DEPTH, GRID_ZOOM, type RawLocalItem } from '@/lib/grid-point-builder';
 import { notifyGridAlert } from '@/lib/grid-alerts';
 
 /** Patch fork: a point is posted at most this many times (initial + re-posts) before it is marked failed. */
@@ -78,7 +78,7 @@ async function requestGridPoint(
       headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
       body: JSON.stringify([{
         keyword,
-        location_coordinate: `${lat.toFixed(6)},${lng.toFixed(6)}`,
+        location_coordinate: `${lat.toFixed(6)},${lng.toFixed(6)},${GRID_ZOOM}z`,
         language_name: language,
         depth: GRID_DEPTH,
         ...(tag ? { tag } : {}),
@@ -231,7 +231,7 @@ export async function postGridTaskChunk(
       headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(requests.map((r) => ({
         keyword: r.keyword,
-        location_coordinate: `${r.lat.toFixed(6)},${r.lng.toFixed(6)}`,
+        location_coordinate: `${r.lat.toFixed(6)},${r.lng.toFixed(6)},${GRID_ZOOM}z`,
         language_name: r.language,
         depth: GRID_DEPTH,
         priority: r.priority,

@@ -136,7 +136,7 @@ describe('collectGridProgress wrong-city and error retries', () => {
     await collect();
     expect(dfs.posts).toHaveLength(1);
     expect(dfs.posts[0]).toEqual([expect.objectContaining({
-      keyword: bad.keyword, location_coordinate: bad.body.tasks[0].data.location_coordinate, depth: 30, priority: 1, tag: 'grid-kg|r0c0',
+      keyword: bad.keyword, location_coordinate: `${bad.lat.toFixed(6)},${bad.lng.toFixed(6)},14z`, depth: 30, priority: 1, tag: 'grid-kg|r0c0',
     })]);
     ({ pendingTasks } = progress());
     expect(pendingTasks).toHaveLength(1);
@@ -370,7 +370,7 @@ describe('postGridTaskChunk', () => {
     }));
     const req = { keyword: 'pt', lat: 1, lng: 2, language: 'English', priority: 1 as const };
     const posted = await postGridTaskChunk([{ ...req, tag: 'run|r0c0' }, req, req], 'auth');
-    expect(body[0]).toEqual({ keyword: 'pt', location_coordinate: '1.000000,2.000000', language_name: 'English', depth: 30, priority: 1, tag: 'run|r0c0' });
+    expect(body[0]).toEqual({ keyword: 'pt', location_coordinate: '1.000000,2.000000,14z', language_name: 'English', depth: 30, priority: 1, tag: 'run|r0c0' });
     expect(body[1].tag).toBeUndefined();
     expect(posted.results).toEqual([
       { taskId: 'a', statusCode: 20100, cost: 0.0018, outcome: 'accepted' },

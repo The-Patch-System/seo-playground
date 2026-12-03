@@ -7,6 +7,12 @@ import { checkPointLocation, parseListingPlace, type LocationCheck } from '@/lib
 
 /** Requested result depth. Ads use up depth, so 30 leaves ~20 organic listings. */
 export const GRID_DEPTH = 30;
+/**
+ * Map zoom sent with every grid point (`lat,lng,14z`). Semrush MRT campaigns all use zoom 14; without a
+ * zoom DataForSEO defaults to 9z (a region-wide view), which flattens the grid so the same listings
+ * rank first at every point and the clinic loses its near-office top-3 spots.
+ */
+export const GRID_ZOOM = 14;
 /** Organic listings stored per point. The UI, visibility and MRT (21 = unranked) all assume a top 20. */
 export const GRID_ORGANIC_KEEP = 20;
 
