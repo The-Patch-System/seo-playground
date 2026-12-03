@@ -22,6 +22,11 @@ export function gridSerp(): 'maps' | 'local_finder' {
   return process.env.GEO_GRID_SERP?.trim() === 'maps' ? 'maps' : 'local_finder';
 }
 
+/** Patch fork (test): GEO_GRID_DEVICE=mobile sends device "mobile" with every grid task (default: DataForSEO's desktop). */
+export function gridDeviceParams(): { device?: 'mobile' } {
+  return process.env.GEO_GRID_DEVICE?.trim() === 'mobile' ? { device: 'mobile' } : {};
+}
+
 /**
  * Patch fork (test): Google Maps results come back as `maps_search` / `maps_paid_item` items with an
  * address instead of a "City, ST" description. Turn them into the Local Finder shape the rest of the
