@@ -2272,6 +2272,51 @@ export function claimDueGridSchedules(now = Date.now(), maxClaims = Number.POSIT
   return due;
 }
 
+export interface GridCadenceChange {
+  project_id: string;
+  monitor_id: string;
+  keyword: string;
+  target: string;
+  time_zone: string;
+  from: { frequency: GridScheduleFrequency; weekday: number | null; time_of_day: string };
+  to: { frequency: GridScheduleFrequency; weekday: number | null; time_of_day: string };
+  next_run_at: number;
+}
+
+/**
+ * Patch fork (Dec 2026): moves every scheduled monitor (every client project) to one cadence, e.g.
+ * weekly on Tuesdays at noon clinic time, so all maps scan on the same day at the same local time
+ * like Semrush MRT. Each monitor keeps its own clinic time zone. Monitors already on the cadence are
+ * left alone. With apply=false nothing is written and next_run_at is what the change would set.
+ */
+export function setAllGridScheduleCadence(
+  cadence: { frequency: GridScheduleFrequency; weekday: number | null; time_of_day?: string }, apply: boolean, now = Date.now(),
+): { changed: GridCadenceChange[]; unchanged: number } {
+  const changed: GridCadenceChange[] = [];
+  let unchanged = 0;
+  for (const project of getProjects()) {
+    if (isOneTimeOnlyProject(project.id)) continue;
+    const rows = getDbForProject(project.id).prepare(`SELECT series_id, keyword, target, center, grid_size, spacing_km, language,
+      queue_mode, frequency, weekday, time_of_day, time_zone, next_run_at FROM grid_schedules ORDER BY series_id`).all() as Array<Parameters<typeof parseScheduleRow>[0]>;
+    for (const row of rows) {
+      const schedule = parseScheduleRow(row);
+      const to = { frequency: cadence.frequency, weekday: cadence.weekday, time_of_day: validTimeOfDay(cadence.time_of_day ?? schedule.time_of_day) };
+      if (schedule.frequency === to.frequency && schedule.weekday === to.weekday && schedule.time_of_day === to.time_of_day) {
+        unchanged += 1;
+        continue;
+      }
+      const next_run_at = apply
+        ? saveGridSchedule({ ...schedule, ...to }, project.id).next_run_at
+        : nextGridScheduleRun({ ...to, time_zone: schedule.time_zone }, now);
+      changed.push({
+        project_id: project.id, monitor_id: schedule.series_id, keyword: schedule.keyword, target: schedule.target, time_zone: schedule.time_zone,
+        from: { frequency: schedule.frequency, weekday: schedule.weekday, time_of_day: schedule.time_of_day }, to, next_run_at,
+      });
+    }
+  }
+  return { changed, unchanged };
+}
+
 /** Patch fork: unclear (possibly billed) posts a slot may make before it stops: the first plus one retry. */
 export const MAX_UNCLEAR_SLOT_POSTS = 2;
 

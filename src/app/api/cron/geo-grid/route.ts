@@ -7,7 +7,7 @@ import {
 } from '@/lib/db';
 import { runPromptChecks } from '@/lib/prompt-tracker';
 import { postGridTasksQueue } from '@/app/dashboard/local-finder/grid-api';
-import { collectGridProgress } from '@/lib/grid-progress';
+import { collectGridProgress, mapLimited } from '@/lib/grid-progress';
 import { advanceRescans, newRescanCounters } from '@/lib/grid-rescan';
 import { notifyGridAlert } from '@/lib/grid-alerts';
 import { fillMissingListingAddresses } from '@/lib/grid-addresses';
@@ -33,13 +33,17 @@ function isAuthorized(request: NextRequest) {
   return token === secret;
 }
 
-// One pass at a time per process. A pass walks every project sequentially and can
-// outlast the worker interval; overlapping passes would only queue duplicate polling.
-let passInProgress = false;
+// Patch fork: starting scheduled runs and collecting results are two phases with their own lock, so a
+// long collection (tens of thousands of task_get calls after a weekly run) never delays the next start.
+// The worker calls ?phase=start and ?phase=collect on separate loops; no phase runs both (old behaviour).
+let startInProgress = false;
+let collectInProgress = false;
 
-// Patch fork: start at most this many scheduled monitors per pass (one pass a minute). Hundreds of
-// clinics share the 15th, so they start in waves instead of one burst against DataForSEO.
-const MAX_GRID_CLAIMS_PER_PASS = Math.max(1, Number.parseInt(process.env.GEO_GRID_MAX_CLAIMS_PER_PASS ?? '20', 10) || 20);
+// Patch fork: Semrush MRT starts every scheduled map at its slot. Every due monitor is claimed in the
+// same pass (cap only as a runaway backstop) and posted GEO_GRID_START_CONCURRENCY at a time. DataForSEO
+// allows 2,000 calls a minute and 30 at once; one map is one call (81 tasks), collection uses 10 more.
+const MAX_GRID_CLAIMS_PER_PASS = Math.max(1, Number.parseInt(process.env.GEO_GRID_MAX_CLAIMS_PER_PASS ?? '2000', 10) || 2000);
+const START_CONCURRENCY = Math.min(15, Math.max(1, Number.parseInt(process.env.GEO_GRID_START_CONCURRENCY ?? '10', 10) || 10));
 // Patch fork: retention (starting-point scan + last ~6 months) is OFF by default so no map scans are deleted.
 // Set GRID_RETENTION_ENABLED=true on the app service to turn it back on. When on, it runs at most once a day.
 let lastPruneAt = 0;
@@ -58,24 +62,37 @@ export async function GET(request: NextRequest) {
   const credentials = getCredentials();
   if (!credentials) return NextResponse.json({ error: 'DataForSEO credentials are not configured.' }, { status: 503 });
 
-  if (passInProgress) return NextResponse.json({ busy: true });
-  passInProgress = true;
+  const phase = request.nextUrl.searchParams.get('phase');
+  if (phase === 'start') {
+    if (startInProgress) return NextResponse.json({ busy: true, phase });
+    startInProgress = true;
+    try { return NextResponse.json({ phase, ...(await runStarts(credentials)) }); } finally { startInProgress = false; }
+  }
+  if (phase === 'collect') {
+    if (collectInProgress) return NextResponse.json({ busy: true, phase });
+    collectInProgress = true;
+    try { return NextResponse.json({ phase, ...(await runCollect(credentials)) }); } finally { collectInProgress = false; }
+  }
+  if (startInProgress || collectInProgress) return NextResponse.json({ busy: true });
+  startInProgress = true;
+  collectInProgress = true;
   try {
-    return NextResponse.json(await runPass(credentials));
+    const starts = await runStarts(credentials);
+    startInProgress = false;
+    return NextResponse.json({ ...starts, ...(await runCollect(credentials)) });
   } finally {
-    passInProgress = false;
+    startInProgress = false;
+    collectInProgress = false;
   }
 }
 
-async function runPass(credentials: { login: string; pass: string }) {
-
+async function runStarts(credentials: { login: string; pass: string }) {
   const due = claimDueGridSchedules(Date.now(), MAX_GRID_CLAIMS_PER_PASS);
-  const dueRankSchedules = claimDueRankTrackerSchedules();
   const started: string[] = [];
   const failed: Array<{ seriesId: string; error: string }> = [];
 
   let gridRetries = 0;
-  for (const schedule of due) {
+  await mapLimited(due, START_CONCURRENCY, async (schedule) => {
     try {
       const result = await postGridTasksQueue(
         schedule.keyword, schedule.center, schedule.grid_size, schedule.spacing_km, schedule.language,
@@ -94,12 +111,12 @@ async function runPass(credentials: { login: string; pass: string }) {
           const retrying = retryClaimedGridSchedule(schedule.projectId, schedule, Date.now(), undefined, true);
           if (retrying) gridRetries += 1;
           void notifyGridAlert({ kind: 'scheduled_start_unclear', reason: retrying ? 'unclear_post_retrying' : 'unclear_post_stopped', ...alertBase });
-          continue;
+          return;
         }
         // Refused (or never sent): nothing was queued or billed, so the slot can safely be attempted again.
         if (retryClaimedGridSchedule(schedule.projectId, schedule)) gridRetries += 1;
         else void notifyGridAlert({ kind: 'scheduled_start_failed', reason: 'retry_window_used', ...alertBase });
-        continue;
+        return;
       }
       // Patch fork: some tasks were accepted, but others got an unclear answer: the run will end
       // incomplete (and alert as unsafe then); raise it now too.
@@ -129,10 +146,15 @@ async function runPass(credentials: { login: string; pass: string }) {
       // Patch fork: billed tasks may now have no run to land in; never silent.
       void notifyGridAlert({ kind: 'scheduled_start_unclear', reason: 'start_error', project_id: schedule.projectId, monitor_id: schedule.series_id, detail: { error: message } });
     }
-  }
+  });
 
   // Patch fork: the worker only prints a count, so name each failed start (monitor and reason) in the logs.
   for (const f of failed) console.error(`[geo-grid] scheduled run for monitor ${f.seriesId} did not start cleanly: ${f.error}`);
+  return { due: due.length, started, failed, gridRetries };
+}
+
+async function runCollect(credentials: { login: string; pass: string }) {
+  const dueRankSchedules = claimDueRankTrackerSchedules();
 
   let rankScheduled = 0;
   let rankScheduleRetries = 0;
@@ -227,7 +249,7 @@ async function runPass(credentials: { login: string; pass: string }) {
   }
 
   return {
-    due: due.length, started, failed, gridRetries, pendingChecked, completed, gridCollectErrors, gridRunsPruned,
+    pendingChecked, completed, gridCollectErrors, gridRunsPruned,
     rescans: {
       started: rescans.started, collected: rescans.collected, swapped: rescans.swapped, held: rescans.held, orphaned: rescans.orphaned,
       errors: rescans.errors + rescanErrors,

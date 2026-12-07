@@ -1,12 +1,12 @@
 // Patch fork: create a monitor (and optionally import past runs) without running a scan.
 // Used to move Semrush Map Rank Tracker campaigns over: one call per location sets up the
-// monthly schedule and copies the starting-point scan plus recent history.
+// weekly schedule and copies the starting-point scan plus recent history.
 import {
   createProject, getProjects, gridSeriesId, pinGridRunForProject, saveGridSchedule, saveImportedGridRunForProject,
   type GridPoint, type GridSearchEntry,
 } from './db';
 import { formatBusinessTarget } from './grid-target';
-import { DEFAULT_GRID_SIZE, DEFAULT_RADIUS_MI, DEFAULT_SCHEDULE_DAY, DEFAULT_SCHEDULE_TIME, spacingKmForRadius } from './grid-radius';
+import { DEFAULT_GRID_SIZE, DEFAULT_RADIUS_MI, DEFAULT_SCHEDULE_TIME, DEFAULT_SCHEDULE_WEEKDAY, spacingKmForRadius } from './grid-radius';
 import { timeZoneForCenter } from './grid-timezone';
 import { isOneTimeOnlyProject, ONE_TIME_ONLY_MESSAGE } from './grid-guardrails';
 
@@ -28,7 +28,8 @@ export interface CreateMonitorInput {
   radius_mi?: number;
   spacing_km?: number;
   language?: string;
-  schedule?: false | { day_of_month?: number; time_of_day?: string };
+  /** Weekly on Tuesday at noon clinic time by default. `day_of_month` alone (the old shape) keeps a monthly schedule. */
+  schedule?: false | { frequency?: 'weekly' | 'monthly'; weekday?: number; day_of_month?: number; time_of_day?: string };
   runs?: ImportRunInput[];
 }
 
@@ -94,11 +95,14 @@ export function createMonitor(input: CreateMonitorInput) {
 
   let schedule = null;
   if (input.schedule !== false) {
-    const day = input.schedule?.day_of_month ?? DEFAULT_SCHEDULE_DAY;
-    if (!Number.isInteger(day) || day < 1 || day > 28) fail('schedule.day_of_month must be 1-28.');
+    const requested = input.schedule || {};
+    const monthly = requested.frequency === 'monthly' || (requested.frequency === undefined && requested.day_of_month !== undefined);
+    const day = monthly ? requested.day_of_month ?? 15 : requested.weekday ?? DEFAULT_SCHEDULE_WEEKDAY;
+    if (monthly && (!Number.isInteger(day) || day < 1 || day > 28)) fail('schedule.day_of_month must be 1-28.');
+    if (!monthly && (!Number.isInteger(day) || day < 0 || day > 6)) fail('schedule.weekday must be 0-6 (0 = Sunday).');
     schedule = saveGridSchedule({
       series_id: seriesId, keyword, target, center: centerText, grid_size: gridSize, spacing_km: spacingKm, language,
-      queue_mode: 'standard', frequency: 'monthly', weekday: day,
+      queue_mode: 'standard', frequency: monthly ? 'monthly' : 'weekly', weekday: day,
       time_of_day: input.schedule?.time_of_day ?? DEFAULT_SCHEDULE_TIME,
       time_zone: timeZoneForCenter(centerText) ?? 'America/New_York',
     }, projectId);

@@ -263,7 +263,7 @@ function LocationSettings({ projectId, locationId, locationName, schedule, timeZ
           <form onSubmit={save} className="flex flex-col gap-3">
             <p className="text-sm text-slate-600 dark:text-slate-400">Applies to every scheduled keyword at this location. Changing the day or time moves the next scan.</p>
             <ScheduleFields
-              defaults={schedule ?? { frequency: 'monthly', day: 15, time_of_day: '12:00', queue_mode: 'standard' }}
+              defaults={schedule ?? { frequency: 'weekly', day: 2, time_of_day: '12:00', queue_mode: 'standard' }}
               timeZoneNote={`Clinic time (${timeZone})`}
             />
             <FormMessage state={saveState} />

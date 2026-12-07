@@ -7,7 +7,14 @@ export const DEFAULT_RADIUS_MI = 5;
 export const DEFAULT_GRID_SIZE = 9;
 /** Midday local time, so Google results reflect businesses that are open. */
 export const DEFAULT_SCHEDULE_TIME = '12:00';
+/** Day of month offered when someone picks a monthly schedule (the old Semrush-era default). */
 export const DEFAULT_SCHEDULE_DAY = 15;
+/**
+ * Patch fork (Dec 2026): maps scan weekly, every client on the same weekday at the same clinic time,
+ * like Semrush MRT starts every scan at once. Tuesday (2) avoids the Monday holidays when clinics close.
+ */
+export const DEFAULT_SCHEDULE_FREQUENCY = 'weekly' as const;
+export const DEFAULT_SCHEDULE_WEEKDAY = 2;
 
 /** Distance between neighbouring points that puts the outer ring `radiusMi` from the center. */
 export function spacingKmForRadius(radiusMi: number, gridSize: number): number {
