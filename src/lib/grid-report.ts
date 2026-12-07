@@ -305,3 +305,99 @@ export function getMonitorRuns(monitorId: string, projectId?: string) {
   }
   return null;
 }
+
+/**
+ * Patch fork (Dec 2026): a monitor's maps over a period, for the monthly report's "best day" and
+ * "average day" (weekly scans replaced one monthly snapshot).
+ * - Runs flagged not safe to report (report_safe false) are left out and listed in `excluded`.
+ * - best: the run with the lowest Semrush-style average position (outside the top 20 = 21); ties go
+ *   to more top-3 points, then the newer run. Same payload as GET /runs/{run_id}.
+ * - average: one map whose rank at each point is the MEDIAN of that point's ranks across the runs
+ *   (outside the top 20 counts as 21; failed or unresolved points are skipped at that point). The median
+ *   keeps a single freak scan (all green or all red) from moving the map. A median of 21, or a point
+ *   with no usable scan, shows as 20+ (rank null), never blank.
+ */
+function top3Of(points: GridPoint[]): number {
+  return points.filter((p) => !p.failed && p.rank != null && p.rank <= 3).length;
+}
+
+export function getMonitorPeriod(monitorId: string, period: { from: number; to: number }, projectId?: string) {
+  for (const project of getProjects()) {
+    if (projectId && projectId !== project.id) continue;
+    const rows = getDbForProject(project.id).prepare(`SELECT ${COLUMNS}, results FROM grid_searches
+      WHERE series_id = ? AND status = 'done' AND ts >= ? AND ts <= ? ORDER BY ts ASC`).all(monitorId, period.from, period.to) as GridRowWithResults[];
+    const exists = rows.length > 0 || getDbForProject(project.id).prepare('SELECT 1 FROM grid_searches WHERE series_id = ? UNION SELECT 1 FROM grid_schedules WHERE series_id = ? LIMIT 1').get(monitorId, monitorId);
+    if (!exists) continue;
+
+    const scans = rows.map((row) => {
+      const entry = entryFromGridRow(row);
+      const points = parsePoints(row.results, entry.target);
+      return { entry, points, header: runHeader(project, entry, row.pinned === 1, points) };
+    });
+    const brief = (s: typeof scans[number]) => ({
+      run_id: s.entry.id, run_at: s.header.run_at, mrt_average_position: s.header.summary?.mrt_average_position ?? null,
+      top3: top3Of(s.points), report_safe: s.header.report_safe, report_safe_reason: s.header.report_safe_reason,
+    });
+    const used = scans.filter((s) => s.header.report_safe !== false && mrtAveragePosition(s.points) !== null);
+    const excluded = scans.filter((s) => !used.includes(s));
+    const base = {
+      monitor_id: monitorId,
+      project: { id: project.id, name: project.name },
+      period: { from: new Date(period.from).toISOString(), to: new Date(period.to).toISOString() },
+      runs_used: used.map(brief),
+      excluded: excluded.map(brief),
+    };
+    if (!used.length) return { ...base, best: null, average: null };
+
+    const ranked = [...used].sort((a, b) => (mrtAveragePosition(a.points)! - mrtAveragePosition(b.points)!)
+      || (top3Of(b.points) - top3Of(a.points)) || (b.entry.ts - a.entry.ts));
+    const best = getRun(ranked[0].entry.id, project.id);
+
+    const latest = used[used.length - 1].entry;
+    const size = latest.grid_size;
+    const byPoint = new Map<string, number[]>();
+    const coords = new Map<string, { lat: number; lng: number }>();
+    for (const s of used) {
+      for (const p of s.points) {
+        const key = `${p.row}:${p.col}`;
+        if (!coords.has(key)) coords.set(key, pointCoords(s.entry, p));
+        if (p.failed || p.rank_unresolved) continue;
+        byPoint.set(key, [...(byPoint.get(key) ?? []), Math.min(p.rank ?? 21, 21)]);
+      }
+    }
+    const median = (values: number[]) => {
+      const sorted = [...values].sort((x, y) => x - y);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+    const points: Array<{ row: number; col: number; lat: number; lng: number; rank: number | null; scans: number }> = [];
+    for (let row = 0; row < size; row += 1) {
+      for (let col = 0; col < size; col += 1) {
+        const key = `${row}:${col}`;
+        const values = byPoint.get(key) ?? [];
+        const m = values.length ? Math.round(median(values)) : 21;
+        points.push({ row, col, ...(coords.get(key) ?? pointCoords(latest, { row, col } as GridPoint)), rank: m >= 21 ? null : m, scans: values.length });
+      }
+    }
+    const ranks = points.map((p) => p.rank);
+    const found = ranks.filter((r): r is number => r != null);
+    const average = {
+      method: 'median rank per point across runs_used (outside top 20 = 21; 21 shows as 20+)',
+      runs: used.length,
+      center: center(latest.center), grid_size: size, spacing_km: latest.spacing_km, keyword: latest.keyword, business: businessOf(latest),
+      summary: {
+        visibility: shareOfVoice(ranks, points.length),
+        average_rank: found.length ? Math.round((found.reduce((s, r) => s + r, 0) / found.length) * 10) / 10 : null,
+        top3: found.filter((r) => r <= 3).length,
+        found: found.length,
+        total: points.length,
+        mrt_average_position: Math.round((ranks.reduce<number>((s, r) => s + (r ?? 21), 0) / points.length) * 10000) / 10000,
+      },
+      points,
+      // Semrush MRT heatmap shape, as on a run (no diff: an average has no previous run).
+      positions: points.map((p) => ({ point: { id: `r${p.row}c${p.col}`, coordinates: { lat: p.lat, lng: p.lng } }, ...(p.rank != null ? { position: p.rank } : {}) })),
+    };
+    return { ...base, best, average };
+  }
+  return null;
+}

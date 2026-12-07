@@ -15,7 +15,7 @@ import {
   type GridPoint, type GridQueueMode, type GridScheduleFrequency, type Project,
 } from './db';
 import { formatBusinessTarget, parseTargetCid, reconcileGridPoints } from './grid-target';
-import { DEFAULT_GRID_SIZE, DEFAULT_SCHEDULE_DAY, DEFAULT_SCHEDULE_TIME } from './grid-radius';
+import { DEFAULT_GRID_SIZE, DEFAULT_SCHEDULE_FREQUENCY, DEFAULT_SCHEDULE_TIME, DEFAULT_SCHEDULE_WEEKDAY } from './grid-radius';
 import { timeZoneForCenter } from './grid-timezone';
 
 /** Bumped only if the grouping rule ever changes; old IDs keep their meaning. */
@@ -593,7 +593,7 @@ function seriesExists(db: Database.Database, seriesId: string): boolean {
     || db.prepare('SELECT 1 FROM grid_schedules WHERE series_id = ?').get(seriesId));
 }
 
-/** The schedule a new keyword inherits: the location's most common one, else monthly on the 15th at noon. */
+/** The schedule a new keyword inherits: the location's most common one, else weekly on Tuesday at noon. */
 function inheritedSchedule(location: LocationGroup): Omit<ScheduleInfo, 'next_run_at' | 'updated_at' | 'time_zone'> & { time_zone: string | null } {
   const counts = new Map<string, { count: number; schedule: ScheduleInfo }>();
   for (const m of location.monitors) {
@@ -605,7 +605,7 @@ function inheritedSchedule(location: LocationGroup): Omit<ScheduleInfo, 'next_ru
   }
   const best = [...counts.values()].sort((a, b) => b.count - a.count)[0]?.schedule;
   if (best) return { frequency: best.frequency, weekday: best.weekday, time_of_day: best.time_of_day, time_zone: best.time_zone, queue_mode: best.queue_mode };
-  return { frequency: 'monthly', weekday: DEFAULT_SCHEDULE_DAY, time_of_day: DEFAULT_SCHEDULE_TIME, time_zone: null, queue_mode: 'standard' };
+  return { frequency: DEFAULT_SCHEDULE_FREQUENCY, weekday: DEFAULT_SCHEDULE_WEEKDAY, time_of_day: DEFAULT_SCHEDULE_TIME, time_zone: null, queue_mode: 'standard' };
 }
 
 /**
@@ -699,7 +699,7 @@ export function addLocation(
   const schedule = input.schedule ? normalizeSchedule(input.schedule) : null;
   const inherited: ReturnType<typeof inheritedSchedule> = schedule
     ? { frequency: schedule.frequency, weekday: schedule.day, time_of_day: schedule.time_of_day, time_zone: null, queue_mode: schedule.queue_mode }
-    : { frequency: 'monthly', weekday: DEFAULT_SCHEDULE_DAY, time_of_day: DEFAULT_SCHEDULE_TIME, time_zone: null, queue_mode: 'standard' };
+    : { frequency: DEFAULT_SCHEDULE_FREQUENCY, weekday: DEFAULT_SCHEDULE_WEEKDAY, time_of_day: DEFAULT_SCHEDULE_TIME, time_zone: null, queue_mode: 'standard' };
   const seriesIds = keywords.map((keyword) => gridSeriesId(keyword, center, gridSize, input.spacing_km, target, language));
   db.transaction(() => {
     keywords.forEach((keyword, index) => {

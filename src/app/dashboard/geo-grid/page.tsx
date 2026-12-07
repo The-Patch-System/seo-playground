@@ -6,7 +6,7 @@ import {
   type GridSearchEntry, type GridPoint, type GridQueueMode,
 } from '@/lib/db';
 import { gridRunProjectError, isOneTimeOnlyProject } from '@/lib/grid-guardrails';
-import { DEFAULT_GRID_SIZE, DEFAULT_RADIUS_MI, DEFAULT_SCHEDULE_DAY, DEFAULT_SCHEDULE_TIME, radiusMiForSpacing, spacingKmForRadius } from '@/lib/grid-radius';
+import { DEFAULT_GRID_SIZE, DEFAULT_RADIUS_MI, DEFAULT_SCHEDULE_FREQUENCY, DEFAULT_SCHEDULE_TIME, DEFAULT_SCHEDULE_WEEKDAY, radiusMiForSpacing, spacingKmForRadius } from '@/lib/grid-radius';
 import { timeZoneForCenter } from '@/lib/grid-timezone';
 import LocalFinderForm from '../local-finder/LocalFinderForm';
 import GridPending from '../local-finder/GridPending';
@@ -159,8 +159,8 @@ export default async function GeoGridPage({ searchParams }: { searchParams: Prom
       if (!gridError && params.schedule_monthly === '1' && !oneTimeOnly && !getGridScheduleForProject(project.id, seriesId)) {
         saveGridSchedule({
           series_id: seriesId, keyword: params.keyword, target: params.grid_target, center: params.location_coordinate,
-          grid_size: gridSize, spacing_km: spacingKm, language, queue_mode: 'standard', frequency: 'monthly',
-          weekday: DEFAULT_SCHEDULE_DAY, time_of_day: DEFAULT_SCHEDULE_TIME,
+          grid_size: gridSize, spacing_km: spacingKm, language, queue_mode: 'standard', frequency: DEFAULT_SCHEDULE_FREQUENCY,
+          weekday: DEFAULT_SCHEDULE_WEEKDAY, time_of_day: DEFAULT_SCHEDULE_TIME,
           time_zone: timeZoneForCenter(params.location_coordinate) ?? 'America/New_York',
         }, project.id);
       }

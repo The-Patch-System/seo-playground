@@ -175,9 +175,9 @@ describe('location schedule', () => {
   it('keeps next_run_at on a no-op or queue-only save', () => {
     const { p, location } = scheduledLocation();
     const before = rows(p);
-    expect(updateLocationSchedule(p, location.id, { frequency: 'monthly', day: 15, time_of_day: '12:00', queue_mode: 'standard' }, NOW + DAY)).toEqual({ updated: 0, created: 0, oneTime: 0, rescheduled: 0 });
+    expect(updateLocationSchedule(p, location.id, { frequency: 'weekly', day: 2, time_of_day: '12:00', queue_mode: 'standard' }, NOW + DAY)).toEqual({ updated: 0, created: 0, oneTime: 0, rescheduled: 0 });
     expect(rows(p)).toEqual(before);
-    const queueOnly = updateLocationSchedule(p, location.id, { frequency: 'monthly', day: 15, time_of_day: '12:00', queue_mode: 'priority' }, NOW + DAY);
+    const queueOnly = updateLocationSchedule(p, location.id, { frequency: 'weekly', day: 2, time_of_day: '12:00', queue_mode: 'priority' }, NOW + DAY);
     expect(queueOnly).toEqual({ updated: 2, created: 0, oneTime: 0, rescheduled: 0 });
     expect(rows(p).map((r) => r.next_run_at)).toEqual(before.map((r) => r.next_run_at));
     expect(rows(p).every((r) => r.queue_mode === 'priority')).toBe(true);
@@ -236,7 +236,7 @@ describe('location schedule', () => {
 describe('run now', () => {
   it('queues once: a second click finds it already due, and the worker claims it once', () => {
     const p = project();
-    const m = createMonitor({ project: p, keyword: 'pt', business: { name: 'Run PT', cid: '30' }, center: { lat: 40, lng: -75 } });
+    const m = createMonitor({ project: p, keyword: 'pt', business: { name: 'Run PT', cid: '30' }, center: { lat: 40, lng: -75 }, schedule: { day_of_month: 15 } });
     const [location] = listLocations(p);
     // Created long ago, so it's not "just changed".
     getDbForProject(p).prepare('UPDATE grid_schedules SET created_at = ?, updated_at = ?').run(NOW - 10 * DAY, NOW - 5 * DAY);

@@ -121,4 +121,33 @@ describe('/api/cron/geo-grid', () => {
     expect(result).toMatchObject({ gridCollectErrors: 1, rescans: { errors: 0 } });
     expect(logged.some((line) => line.includes('run-broken'))).toBe(true);
   });
+
+  it('starts every due map in the same pass (no waves of 20), several at a time, like Semrush MRT', async () => {
+    saveCredentials('l', 'p');
+    const ids = Array.from({ length: 45 }, (_, i) => `grid-burst-${i}`);
+    ids.forEach((id) => { schedule(id); makeDue(id); });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let taskSeq = 0;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      const body = JSON.parse(String(init?.body)) as unknown[];
+      return new Response(JSON.stringify({ status_code: 20000, tasks: body.map(() => ({ id: `t${++taskSeq}`, status_code: 20100, cost: 0.0018 })) }));
+    }));
+    const result = await (await GET(new NextRequest('http://localhost/api/cron/geo-grid?phase=start', { headers: { authorization: 'Bearer cron-test-secret' } }))).json();
+    expect(result).toMatchObject({ phase: 'start', due: 45, failed: [] });
+    expect(result.started).toHaveLength(45);
+    // Posted in parallel, but under DataForSEO's 30 simultaneous requests.
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(15);
+    // The start phase never collects.
+    expect(result.pendingChecked).toBeUndefined();
+    const db = getDbForProject(projectId);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM grid_searches WHERE series_id LIKE 'grid-burst-%' AND status = 'pending'").get()).toEqual({ n: 45 });
+    db.prepare("DELETE FROM grid_searches WHERE series_id LIKE 'grid-burst-%'").run();
+    db.prepare("DELETE FROM grid_schedules WHERE series_id LIKE 'grid-burst-%'").run();
+  });
 });
