@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
 
 /**
  * Patch fork: POST /api/v1/geo-grid/monitors creates a monitor without running a scan:
- * it saves the weekly schedule (noon clinic time, Tuesdays by default) and imports any past
+ * it saves the weekly schedule (noon clinic time, Wednesdays by default) and imports any past
  * runs given in `runs[]` (e.g. copied from Semrush MRT). Safe to repeat for the same location.
  */
 export async function POST(request: NextRequest) {

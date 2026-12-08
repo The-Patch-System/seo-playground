@@ -593,7 +593,7 @@ function seriesExists(db: Database.Database, seriesId: string): boolean {
     || db.prepare('SELECT 1 FROM grid_schedules WHERE series_id = ?').get(seriesId));
 }
 
-/** The schedule a new keyword inherits: the location's most common one, else weekly on Tuesday at noon. */
+/** The schedule a new keyword inherits: the location's most common one, else weekly on Wednesday at noon. */
 function inheritedSchedule(location: LocationGroup): Omit<ScheduleInfo, 'next_run_at' | 'updated_at' | 'time_zone'> & { time_zone: string | null } {
   const counts = new Map<string, { count: number; schedule: ScheduleInfo }>();
   for (const m of location.monitors) {

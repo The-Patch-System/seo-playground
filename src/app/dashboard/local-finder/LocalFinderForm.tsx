@@ -265,7 +265,7 @@ export default function LocalFinderForm({ defaults, projectId, projectName, oneT
               className="mt-0.5"
             />
             <span>
-              <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">Scan weekly on Tuesdays at noon, clinic time</span>
+              <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">Scan weekly on Wednesdays at noon, clinic time</span>
               <span className="block text-[11px] text-slate-400 mt-0.5">Runs during business hours in the clinic&apos;s own time zone. You can change it later on the monitor.</span>
             </span>
           </label>

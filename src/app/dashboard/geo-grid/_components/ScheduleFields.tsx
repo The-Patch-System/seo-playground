@@ -38,7 +38,7 @@ export default function ScheduleFields({ defaults, timeZoneNote }: { defaults: S
       {frequency === 'weekly' && (
         <div>
           <label htmlFor="weekday" className={LABEL}>Day</label>
-          <select id="weekday" name="weekday" defaultValue={defaults.frequency === 'weekly' ? String(defaults.day ?? 2) : '2'} className={INPUT}>
+          <select id="weekday" name="weekday" defaultValue={defaults.frequency === 'weekly' ? String(defaults.day ?? 3) : '3'} className={INPUT}>
             {WEEKDAYS.map((name, i) => <option key={name} value={i}>{name}</option>)}
           </select>
         </div>

@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 /**
  * Patch fork (Dec 2026): POST /api/v1/geo-grid/schedules moves every scheduled monitor to one cadence.
  * Body: { action?: "preview" | "apply", frequency?: "weekly" | "monthly" | "daily", weekday?: number, time_of_day?: "HH:MM" }.
- * Defaults to weekly on Tuesday (weekday 2); time_of_day is kept per monitor unless given. Time zones are
+ * Defaults to weekly on Wednesday (weekday 3); time_of_day is kept per monitor unless given. Time zones are
  * never changed (each map runs at its clinic's local time). "preview" (the default) writes nothing.
  */
 export async function POST(request: NextRequest) {

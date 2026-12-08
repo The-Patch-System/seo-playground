@@ -43,7 +43,7 @@ describe('monitor import', () => {
     const created = createMonitor(body);
     expect(created.grid_size).toBe(9);
     expect(created.spacing_km).toBeCloseTo(2.0117, 4);
-    expect(created.schedule).toMatchObject({ frequency: 'weekly', weekday: 2, time_of_day: '12:00', time_zone: 'America/Chicago' });
+    expect(created.schedule).toMatchObject({ frequency: 'weekly', weekday: 3, time_of_day: '12:00', time_zone: 'America/Chicago' });
     expect(created.imported_runs).toHaveLength(2);
 
     createMonitor(body); // repeat import of the same scans
@@ -62,7 +62,7 @@ describe('monitor import', () => {
   it('lists a monitor that is scheduled but has no runs yet', () => {
     const created = createMonitor({ project: clinic.id, keyword: 'chiropractor', business: { name: 'Spine Co', cid: '42' }, center: { lat: 40.7128, lng: -74.006 } });
     const [monitor] = listMonitors({ cid: '42' });
-    expect(monitor).toMatchObject({ monitor_id: created.monitor_id, runs: 0, latest_run: null, schedule: { frequency: 'weekly', day_of_week: 2, day_of_month: null, time_zone: 'America/New_York' } });
+    expect(monitor).toMatchObject({ monitor_id: created.monitor_id, runs: 0, latest_run: null, schedule: { frequency: 'weekly', day_of_week: 3, day_of_month: null, time_zone: 'America/New_York' } });
   });
 
   it('files a monitor under its client project, created once per website', () => {

@@ -298,7 +298,7 @@ export default function LocationForm({ mode, action, submitLabel, pendingLabel, 
           {mode === 'location' && (
             <section className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <h2 className="text-[15px] font-black">4. Schedule</h2>
-              <ScheduleFields defaults={{ frequency: 'weekly', day: 2, time_of_day: '12:00', queue_mode: 'standard' }} timeZoneNote="Clinic time, set from the grid center" />
+              <ScheduleFields defaults={{ frequency: 'weekly', day: 3, time_of_day: '12:00', queue_mode: 'standard' }} timeZoneNote="Clinic time, set from the grid center" />
             </section>
           )}
 
