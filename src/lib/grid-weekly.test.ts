@@ -23,39 +23,39 @@ const project = () => createProject({ name: `C${++seq}`, domain: `c${seq}-${Math
 const localParts = (ts: number, timeZone: string) => new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ts));
 
 describe('setAllGridScheduleCadence', () => {
-  it('previews, then moves every monthly schedule to weekly Tuesdays at noon in each clinic\'s own time zone', () => {
+  it('previews, then moves every monthly schedule to weekly Wednesdays at noon in each clinic\'s own time zone', () => {
     const p = project();
     const base = { keyword: 'pt', target: 'Us (cid:1)', grid_size: 9, spacing_km: 2, language: 'English', queue_mode: 'standard' as const, frequency: 'monthly' as const, weekday: 15, time_of_day: '12:00' };
     saveGridSchedule({ ...base, series_id: 'grid-east', center: '40,-75', time_zone: 'America/New_York' }, p);
     saveGridSchedule({ ...base, series_id: 'grid-west', center: '34,-118', time_zone: 'America/Los_Angeles' }, p);
 
-    const preview = setAllGridScheduleCadence({ frequency: 'weekly', weekday: 2 }, false);
+    const preview = setAllGridScheduleCadence({ frequency: 'weekly', weekday: 3 }, false);
     expect(preview.changed.map((c) => c.monitor_id).sort()).toEqual(['grid-east', 'grid-west']);
     expect(getGridScheduleForProject(p, 'grid-east')?.frequency).toBe('monthly');
 
-    const applied = setAllGridScheduleCadence({ frequency: 'weekly', weekday: 2 }, true);
+    const applied = setAllGridScheduleCadence({ frequency: 'weekly', weekday: 3 }, true);
     expect(applied.changed).toHaveLength(2);
     for (const [id, tz] of [['grid-east', 'America/New_York'], ['grid-west', 'America/Los_Angeles']] as const) {
       const s = getGridScheduleForProject(p, id)!;
-      expect(s).toMatchObject({ frequency: 'weekly', weekday: 2, time_of_day: '12:00', time_zone: tz });
-      expect(localParts(s.next_run_at, tz)).toMatch(/^Tue,? 12:00$/);
+      expect(s).toMatchObject({ frequency: 'weekly', weekday: 3, time_of_day: '12:00', time_zone: tz });
+      expect(localParts(s.next_run_at, tz)).toMatch(/^Wed,? 12:00$/);
       expect(s.next_run_at - Date.now()).toBeLessThanOrEqual(7 * DAY);
     }
     // Running it again changes nothing.
-    expect(setAllGridScheduleCadence({ frequency: 'weekly', weekday: 2 }, true)).toMatchObject({ changed: [], unchanged: 2 });
+    expect(setAllGridScheduleCadence({ frequency: 'weekly', weekday: 3 }, true)).toMatchObject({ changed: [], unchanged: 2 });
   });
 
   it('never touches the Default Project (one-time scans only)', () => {
-    const before = setAllGridScheduleCadence({ frequency: 'weekly', weekday: 2 }, false);
+    const before = setAllGridScheduleCadence({ frequency: 'weekly', weekday: 3 }, false);
     expect(before.changed.every((c) => c.project_id !== 'default')).toBe(true);
   });
 });
 
 describe('new monitors default to weekly', () => {
-  it('a monitor created through the Reporting API is weekly on Tuesday; day_of_month alone still means monthly', () => {
+  it('a monitor created through the Reporting API is weekly on Wednesday; day_of_month alone still means monthly', () => {
     const p = project();
     const weekly = createMonitor({ keyword: 'chiro', business: { name: 'W', cid: '11' }, center: { lat: 40.1, lng: -75.1 }, project: p });
-    expect(weekly.schedule).toMatchObject({ frequency: 'weekly', weekday: 2, time_of_day: '12:00' });
+    expect(weekly.schedule).toMatchObject({ frequency: 'weekly', weekday: 3, time_of_day: '12:00' });
     const monthly = createMonitor({ keyword: 'chiro', business: { name: 'M', cid: '12' }, center: { lat: 40.2, lng: -75.2 }, project: p, schedule: { day_of_month: 15 } });
     expect(monthly.schedule).toMatchObject({ frequency: 'monthly', weekday: 15 });
   });

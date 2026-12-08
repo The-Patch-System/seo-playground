@@ -2285,7 +2285,7 @@ export interface GridCadenceChange {
 
 /**
  * Patch fork (Dec 2026): moves every scheduled monitor (every client project) to one cadence, e.g.
- * weekly on Tuesdays at noon clinic time, so all maps scan on the same day at the same local time
+ * weekly on Wednesdays at noon clinic time, so all maps scan on the same day at the same local time
  * like Semrush MRT. Each monitor keeps its own clinic time zone. Monitors already on the cadence are
  * left alone. With apply=false nothing is written and next_run_at is what the change would set.
  */

@@ -28,7 +28,7 @@ export interface CreateMonitorInput {
   radius_mi?: number;
   spacing_km?: number;
   language?: string;
-  /** Weekly on Tuesday at noon clinic time by default. `day_of_month` alone (the old shape) keeps a monthly schedule. */
+  /** Weekly on Wednesday at noon clinic time by default. `day_of_month` alone (the old shape) keeps a monthly schedule. */
   schedule?: false | { frequency?: 'weekly' | 'monthly'; weekday?: number; day_of_month?: number; time_of_day?: string };
   runs?: ImportRunInput[];
 }
