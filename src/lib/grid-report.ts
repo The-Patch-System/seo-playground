@@ -5,6 +5,8 @@
 import { getProjects, getDbForProject, entryFromGridRow, type GridPoint, type GridSearchEntry, type Project } from './db';
 import { parseTargetCid, reconcileGridPoints } from './grid-target';
 import { rescannedAt, runSafety } from './grid-rescan';
+import { readRadiusLinks } from './grid-radius-change';
+import { radiusMiForSpacing } from './grid-radius';
 
 const COLUMNS = 'id, ts, series_id, keyword, target, center, grid_size, spacing_km, language, cost, status, queue_mode, pinned';
 
@@ -167,6 +169,20 @@ export function listMonitors(filter: { q?: string; cid?: string; project?: strin
       const entry = entryFromGridRow(row);
       bySeries.set(entry.series_id, [...(bySeries.get(entry.series_id) ?? []), entry]);
     }
+    // Patch fork: radius changes. A retired map points to its replacement and the replacement back.
+    const links = readRadiusLinks(db, new Set([...bySeries.keys(), ...schedules.keys()]));
+    const radiusFields = (seriesId: string, gridSize: number, spacingKm: number) => {
+      const out = schedules.has(seriesId) ? undefined : links.byOld.get(seriesId);
+      const into = links.byNew.get(seriesId);
+      return {
+        radius_mi: radiusMiForSpacing(spacingKm, gridSize),
+        /** The map that replaced this one after a radius change (this one no longer scans), else null. */
+        replaced_by: out ? out.new_series_id : null,
+        retired_at: out ? new Date(out.changed_at).toISOString() : null,
+        /** The map this one replaced after a radius change, else null. */
+        replaces: into ? into.old_series_id : null,
+      };
+    };
     for (const [seriesId, runs] of bySeries) {
       const first = runs[0];
       if (q && !`${first.keyword} ${first.target}`.toLowerCase().includes(q)) continue;
@@ -182,6 +198,7 @@ export function listMonitors(filter: { q?: string; cid?: string; project?: strin
         center: center(first.center),
         grid_size: first.grid_size,
         spacing_km: first.spacing_km,
+        ...radiusFields(seriesId, first.grid_size, first.spacing_km),
         language: first.language,
         schedule: scheduleOf(schedules.get(seriesId)),
         runs: runs.length,
@@ -208,6 +225,7 @@ export function listMonitors(filter: { q?: string; cid?: string; project?: strin
         center: center(row.center),
         grid_size: row.grid_size,
         spacing_km: row.spacing_km,
+        ...radiusFields(row.series_id, row.grid_size, row.spacing_km),
         language: row.language,
         schedule: scheduleOf(row),
         runs: 0,

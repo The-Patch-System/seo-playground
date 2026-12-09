@@ -24,6 +24,8 @@ Fork of [paulmassen/seo-playground](https://github.com/paulmassen/seo-playground
   - A location is derived from existing monitors (project + CID or target + center rounded to 4 decimals), so there is no schema change. The center is part of each keyword's series, so a clinic that moves is added again as a new location.
   - Every URL carries the project ID, checked on the server. These pages never read or change the active project.
   - A new location or keyword scans right away (`next_run_at` = now); that first scan is its starting point, and the worker then moves it to its regular scheduled slot.
+- **Change radius (Dec 2026)**: location **Settings → Grid → Change radius** (`changeLocationRadius` in `src/lib/grid-locations-db.ts`). Case by case, for clinics where 5 mi doesn't fit (e.g. 1.5 mi in a dense city). The radius is part of a map's series ID and a 1.5 mi map can't be compared with a 5 mi one, so nothing is rewritten: each scheduled keyword gets a **new map** at the new radius (same center, grid, keyword, schedule and time zone) whose first scan runs right away and is its starting point, and the **old map's schedule is removed**, so it stops scanning. Its scans (the pin too) stay viewable under **Past maps** on the location page. The link is stored in `grid_radius_changes` (per project DB). A wrong-city exemption carries over. Going back to a radius a past map used restarts that map. Refused while a scan is in progress. 1.5 mi was added to the radius options.
+  - Reporting implications: the trend starts over (the first scan at the new radius is the new starting point), a tighter grid usually shows a better average rank (it drops the far edges), and before/after numbers shouldn't sit side by side in a client report.
 
 ## Railway
 
@@ -68,6 +70,8 @@ Data quality (Nov 2026, additive):
   - A re-scan's stored flag always wins over the computed one.
   - Every endpoint shows the same flag: `runs/{run_id}`, the monitors list (on the monitor and its `latest_run`), `/latest` and `/runs`. A monitor carries its **latest finished run's** flag.
 - Unsafe runs are not hidden: the CS OS sync still carries their numbers. `GET /api/v1/geo-grid/rescans?unsafe=true` is the "not safe to report" list: `{ unsafe: [...], not_checked_runs }`. `unsafe[]` has every run flagged by a re-scan (`source: "flag"`) **and** every finished run with no flag whose points make it unsafe (`source: "computed"`; scheduled, manual or live; any project), each with `reason` and `evidence` (its failed and rank-unresolved points: row, col, reason, task_id, check_url, rechecks). `not_checked_runs` counts the finished runs that are `null` / `not_checked` (they aren't listed).
+
+Radius changes (Dec 2026, additive): every monitor in `GET /monitors` carries `radius_mi`, `replaced_by` (the monitor that replaced it after a radius change; it no longer scans), `retired_at`, and `replaces` (the monitor it replaced). The reporting agent follows `replaced_by` once the new map has a finished scan, so a client linked to the old map reports the new one.
 
 Run history adds `metrics: { average_positions, share_of_voices, mrt_average_positions }` keyed by ISO date, like Semrush MRT. `mrt_average_positions` is what the CS OS map pack sync (n8n "CS OS — Sync SEO Playground Map Pack (Daily)") stores, so its numbers line up with the Semrush-era history. The monitor list's `project` also carries `domain`.
 

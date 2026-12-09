@@ -2,7 +2,11 @@
 // clinics, 10 mi for rural ones. The grid itself is still stored as km between points.
 
 export const KM_PER_MILE = 1.609344;
-export const RADIUS_OPTIONS_MI = [1, 2, 3, 5, 10, 15, 20] as const;
+/** 1.5 mi is for dense cities, where 5 mi reaches areas the clinic's patients don't come from. */
+export const RADIUS_OPTIONS_MI = [1, 1.5, 2, 3, 5, 10, 15, 20] as const;
+/** Bounds a radius change accepts (the options above sit inside them). */
+export const MIN_RADIUS_MI = 0.5;
+export const MAX_RADIUS_MI = 20;
 export const DEFAULT_RADIUS_MI = 5;
 export const DEFAULT_GRID_SIZE = 9;
 /** Midday local time, so Google results reflect businesses that are open. */

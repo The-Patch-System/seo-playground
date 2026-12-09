@@ -29,7 +29,11 @@ export function locationSettingsProps(projectId: string, location: LocationGroup
       ? 'Mixed grids: keywords here use different grid sizes or radii.'
       : `${gridText(location)} · centered at ${location.center}`,
     keywordCount: location.monitors.length,
+    pastMapCount: location.pastMaps.length,
     oneTimeOnly: projectId === DEMO_PROJECT_ID || !location.monitors.some((m) => m.schedule),
+    radiusMi: sharedGridConfig(location.monitors.filter((m) => m.schedule)).radiusMi,
+    scheduledKeywords: location.monitors.filter((m) => m.schedule).length,
+    mapCostText: `about $${((sharedGridConfig(location.monitors).gridSize ?? 9) ** 2 * COST_PER_POINT).toFixed(2)}`,
   };
 }
 
@@ -63,6 +67,6 @@ export function keywordSettingsProps(projectId: string, location: LocationGroup,
       { label: 'Language', value: monitor.language },
     ],
     scheduleText: monitor.schedule ? describeSchedule(monitor.schedule) : 'One-time scan, not scheduled.',
-    onlyKeyword: location.monitors.length === 1,
+    onlyKeyword: location.monitors.length + location.pastMaps.length === 1,
   };
 }

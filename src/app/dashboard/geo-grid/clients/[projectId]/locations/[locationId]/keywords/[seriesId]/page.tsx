@@ -161,6 +161,19 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
     <div className="flex flex-col gap-4">
       {(pending || startingSoon) && <AutoRefresh intervalMs={20000} />}
 
+      {monitor.retired && (
+        <div role="note" className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-950">
+          <b>Past map.</b> Retired {formatScanDate(monitor.retired.changedAt, tz)} when this location&apos;s radius changed; it no longer scans.{' '}
+          <Link href={keywordUrl(projectId, locationId, monitor.retired.replacedBy)} className="font-bold text-blue-700 hover:text-blue-900">View the current map →</Link>
+        </div>
+      )}
+      {monitor.replaces && (
+        <div role="note" className="rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-sm text-blue-950">
+          Started {formatScanDate(monitor.replaces.changedAt, tz)} after a radius change, so its first scan is the starting point.{' '}
+          <Link href={keywordUrl(projectId, locationId, monitor.replaces.seriesId)} className="font-bold text-blue-700 hover:text-blue-900">Earlier scans are on the past map →</Link>
+        </div>
+      )}
+
       <div className="flex flex-col gap-1.5">
         <Breadcrumbs items={[
           { label: 'All clients', href: CLIENTS_URL },
@@ -205,6 +218,8 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
                 ? `${done.length ? 'Scan' : 'First scan'} starting within a minute`
                 : monitor.schedule
                 ? `${describeSchedule(monitor.schedule)} · Next ${formatScanDate(monitor.schedule.next_run_at, tz)}`
+                : monitor.retired
+                ? 'Past map · no longer scans'
                 : 'One-time scan · not tracked'}
           </span>
           <div className="flex flex-wrap items-center gap-2">

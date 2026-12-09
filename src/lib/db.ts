@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { reconcileGridPoints } from './grid-target';
 import { isOneTimeOnlyProject } from './grid-guardrails';
 import { initControlRescanSchema, initProjectRescanSchema } from './grid-rescan-schema';
+import { initProjectRadiusSchema } from './grid-radius-change';
 import type { RankTopResult } from './rank-serp';
 
 const dataDbs = new Map<string, Database.Database>();
@@ -837,6 +838,7 @@ function initSchema(db: Database.Database) {
   backfillGridSeriesIds(db);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_grid_searches_series ON grid_searches(series_id, ts DESC)`);
   initProjectRescanSchema(db);
+  initProjectRadiusSchema(db);
 }
 
 /** Runs saved before monitors existed have no series_id; persist it so a series can be queried directly. */
