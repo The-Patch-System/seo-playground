@@ -15,8 +15,12 @@ import {
   type GridPoint, type GridQueueMode, type GridScheduleFrequency, type Project,
 } from './db';
 import { formatBusinessTarget, parseTargetCid, reconcileGridPoints } from './grid-target';
-import { DEFAULT_GRID_SIZE, DEFAULT_SCHEDULE_FREQUENCY, DEFAULT_SCHEDULE_TIME, DEFAULT_SCHEDULE_WEEKDAY } from './grid-radius';
+import {
+  DEFAULT_GRID_SIZE, DEFAULT_SCHEDULE_FREQUENCY, DEFAULT_SCHEDULE_TIME, DEFAULT_SCHEDULE_WEEKDAY, MAX_RADIUS_MI, MIN_RADIUS_MI, radiusMiForSpacing, spacingKmForRadius,
+} from './grid-radius';
+import { readRadiusLinks } from './grid-radius-change';
 import { timeZoneForCenter } from './grid-timezone';
+import { isWrongCityExempt, setWrongCityExempt } from './grid-wrong-city-exempt';
 
 /** Bumped only if the grouping rule ever changes; old IDs keep their meaning. */
 export const LOCATION_ID_VERSION = 'v1';
@@ -123,6 +127,10 @@ export interface MonitorInfo {
   firstSeen: number;
   pinnedRun: RunHeader | null;
   pendingRun: PendingRun | null;
+  /** Set when a radius change replaced this map: it no longer scans and is kept as history. */
+  retired: { replacedBy: string; changedAt: number } | null;
+  /** Set when this map was started by a radius change: the map it replaced. */
+  replaces: { seriesId: string; changedAt: number } | null;
 }
 
 export interface MonitorWithLatest extends MonitorInfo {
@@ -140,7 +148,10 @@ export interface LocationGroup<M extends MonitorInfo = MonitorInfo> {
   cid: string | null;
   /** The center as stored on the most common configuration's newest monitor. */
   center: string;
+  /** The maps in use (every map except the ones a radius change retired). */
   monitors: M[];
+  /** Maps a radius change retired, newest change first. They keep their scans but no longer run. */
+  pastMaps: M[];
 }
 
 // --- Low-level reads ---
@@ -221,6 +232,8 @@ function readMonitors(db: Database.Database): MonitorInfo[] {
       firstSeen: Math.min(row.first_ts, schedule?.created_at ?? Number.POSITIVE_INFINITY),
       pinnedRun: pinnedBySeries.get(row.series_id) ?? null,
       pendingRun: pendingBySeries.get(row.series_id) ?? null,
+      retired: null,
+      replaces: null,
     });
   }
   // A monitor created through the API (or the new UI) is scheduled before its first run.
@@ -229,8 +242,16 @@ function readMonitors(db: Database.Database): MonitorInfo[] {
     monitors.push({
       series_id: row.series_id, keyword: row.keyword, target: row.target, center: row.center,
       grid_size: row.grid_size, spacing_km: row.spacing_km, language: row.language,
-      schedule: scheduleFromRow(row), doneRuns: 0, firstSeen: row.created_at, pinnedRun: null, pendingRun: null,
+      schedule: scheduleFromRow(row), doneRuns: 0, firstSeen: row.created_at, pinnedRun: null, pendingRun: null, retired: null, replaces: null,
     });
+  }
+  const links = readRadiusLinks(db, new Set(monitors.map((m) => m.series_id)));
+  for (const monitor of monitors) {
+    const out = links.byOld.get(monitor.series_id);
+    // A map that still has a schedule is in use, whatever the table says.
+    if (out && !monitor.schedule) monitor.retired = { replacedBy: out.new_series_id, changedAt: out.changed_at };
+    const into = links.byNew.get(monitor.series_id);
+    if (into) monitor.replaces = { seriesId: into.old_series_id, changedAt: into.changed_at };
   }
   return monitors;
 }
@@ -268,20 +289,24 @@ function groupLocations<M extends MonitorInfo>(projectId: string, monitors: M[])
   }
   const groups = [...byId.entries()].map(([id, list]) => {
     const sorted = [...list].sort((a, b) => a.keyword.localeCompare(b.keyword) || a.series_id.localeCompare(b.series_id));
-    const representative = mostCommonConfigMonitor(sorted);
+    const active = sorted.filter((m) => !m.retired);
+    // A replacement always shares its old map's business and center, so a location keeps at least one active map.
+    const representative = mostCommonConfigMonitor(active.length ? active : sorted);
     return {
       id, projectId, number: 0,
       name: businessName(representative.target) || representative.target,
       target: representative.target,
       cid: parseTargetCid(representative.target),
       center: representative.center,
-      monitors: sorted,
+      monitors: active.length ? active : sorted,
+      pastMaps: active.length ? sorted.filter((m) => m.retired).sort((a, b) => b.retired!.changedAt - a.retired!.changedAt) : [],
       firstSeen: Math.min(...list.map((m) => m.firstSeen)),
     };
   });
   groups.sort((a, b) => a.firstSeen - b.firstSeen || a.id.localeCompare(b.id));
   return groups.map((group, index) => ({
-    id: group.id, projectId: group.projectId, number: index + 1, name: group.name, target: group.target, cid: group.cid, center: group.center, monitors: group.monitors,
+    id: group.id, projectId: group.projectId, number: index + 1, name: group.name, target: group.target, cid: group.cid, center: group.center,
+    monitors: group.monitors, pastMaps: group.pastMaps,
   }));
 }
 
@@ -316,7 +341,7 @@ export function listClients(): ClientSummary[] {
     out.push({
       project: { id: project.id, name: project.name, domain: project.domain, createdAt: project.createdAt },
       locations: new Set(monitors.map((m) => locationIdFor(project.id, m.target, m.center))).size,
-      keywords: monitors.length,
+      keywords: monitors.filter((m) => !m.retired).length,
       lastScanAt: last.ts ?? null,
       nextScanAt: nextTimes.length ? Math.min(...nextTimes) : null,
       scanning: monitors.filter((m) => m.pendingRun).length,
@@ -372,8 +397,13 @@ function requireLocation(projectId: string, locationId: string): LocationGroup {
   return location;
 }
 
+/** Every map at the location, past maps included. */
+function allMaps<M extends MonitorInfo>(location: LocationGroup<M>): M[] {
+  return [...location.monitors, ...location.pastMaps];
+}
+
 function requireMonitor(location: LocationGroup, seriesId: string): MonitorInfo {
-  const monitor = location.monitors.find((m) => m.series_id === seriesId);
+  const monitor = allMaps(location).find((m) => m.series_id === seriesId);
   if (!monitor) throw new LocationError('not_found', 'Keyword not found at this location.');
   return monitor;
 }
@@ -401,7 +431,7 @@ export function getRunsForLocation(projectId: string, locationId: string, runIds
   const location = requireLocation(projectId, locationId);
   const unique = [...new Set(runIds)].slice(0, 200);
   if (unique.length === 0) return [];
-  const series = new Map(location.monitors.map((m) => [m.series_id, m]));
+  const series = new Map(allMaps(location).map((m) => [m.series_id, m]));
   const rows = getDbForProject(projectId).prepare(`SELECT id, series_id, ts, status, pinned, target, results FROM grid_searches
     WHERE id IN (${unique.map(() => '?').join(',')}) AND status = 'done'`).all(...unique) as Array<{ id: string; series_id: string; ts: number; status: string; pinned: number; target: string; results: string | null }>;
   return rows.filter((row) => series.has(row.series_id)).map((row) => ({ ...headerFromRow(row), points: parsePoints(row.results, row.target) }));
@@ -738,7 +768,8 @@ export function deleteKeyword(projectId: string, locationId: string, seriesId: s
 export function deleteLocation(projectId: string, locationId: string, now = Date.now()): { runs: number; schedules: number } {
   const location = requireLocation(projectId, locationId);
   const db = getDbForProject(projectId);
-  for (const monitor of location.monitors) {
+  const maps = allMaps(location);
+  for (const monitor of maps) {
     const busy = scanActivity(db, monitor, now);
     if (busy) throw new LocationError('scan_in_progress', `Can't delete while a scan is in progress ("${monitor.keyword}": ${busy}) Try again in a few minutes.`);
   }
@@ -747,14 +778,97 @@ export function deleteLocation(projectId: string, locationId: string, now = Date
   return db.transaction(() => {
     let runs = 0;
     let schedules = 0;
-    for (const monitor of location.monitors) {
+    for (const monitor of maps) {
       // Re-check inside the transaction: the worker may have saved a pending run since.
       if (db.prepare(`SELECT 1 FROM grid_searches WHERE series_id = ? AND status = 'pending' LIMIT 1`).get(monitor.series_id)) {
         throw new LocationError('scan_in_progress', `Can't delete while a scan is in progress ("${monitor.keyword}"). Try again in a few minutes.`);
       }
       runs += deleteRuns.run(monitor.series_id).changes;
       schedules += deleteSchedule.run(monitor.series_id).changes;
+      db.prepare('DELETE FROM grid_radius_changes WHERE old_series_id = ? OR new_series_id = ?').run(monitor.series_id, monitor.series_id);
     }
     return { runs, schedules };
   })();
+}
+
+export interface RadiusChangeResult {
+  /** Old map -> new map, one per keyword that changed. */
+  changed: Array<{ keyword: string; from_series_id: string; to_series_id: string; from_radius_mi: number; to_radius_mi: number }>;
+  /** Keywords already at this radius. */
+  unchanged: string[];
+}
+
+/**
+ * "Change radius": moves every scheduled keyword at a location to a new radius.
+ *
+ * A different radius is a different map (it's part of the series ID) and can't be compared with the
+ * old one, so nothing is rewritten: each keyword gets a new monitor at the new radius, with the old
+ * schedule's day, time, time zone and queue, and its first scan runs right away as its starting point.
+ * The old monitor's schedule is removed, so it stops scanning; its scans (the starting point too) stay
+ * viewable as a past map. The link is kept in grid_radius_changes for the UI and the reporting API.
+ *
+ * Going back to a radius a past map already used restarts that map (same series), keeping its history.
+ * A wrong-city exemption carries over to the new map. Refused while any keyword's scan is in progress.
+ */
+export function changeLocationRadius(projectId: string, locationId: string, radiusMi: number, now = Date.now()): RadiusChangeResult {
+  refuseDemoSchedule(projectId);
+  if (!Number.isFinite(radiusMi) || radiusMi < MIN_RADIUS_MI || radiusMi > MAX_RADIUS_MI) {
+    throw new LocationError('invalid', `Radius must be between ${MIN_RADIUS_MI} and ${MAX_RADIUS_MI} miles.`);
+  }
+  const location = requireLocation(projectId, locationId);
+  const scheduled = location.monitors.filter((m) => m.schedule);
+  if (scheduled.length === 0) {
+    throw new LocationError('invalid', 'This location only has one-time scans. Add the location again from the client page to start tracking it.');
+  }
+  const db = getDbForProject(projectId);
+  const result: RadiusChangeResult = { changed: [], unchanged: [] };
+  const plan: Array<{ monitor: MonitorInfo; spacing: number; newId: string }> = [];
+  for (const monitor of scheduled) {
+    const spacing = spacingKmForRadius(radiusMi, monitor.grid_size);
+    if (Math.abs(spacing - monitor.spacing_km) < 1e-6) {
+      result.unchanged.push(monitor.keyword);
+      continue;
+    }
+    const busy = scanActivity(db, monitor, now);
+    if (busy) throw new LocationError('scan_in_progress', `Can't change the radius while a scan is in progress ("${monitor.keyword}": ${busy}) Try again in a few minutes.`);
+    plan.push({ monitor, spacing, newId: gridSeriesId(monitor.keyword, monitor.center, monitor.grid_size, spacing, monitor.target, monitor.language) });
+  }
+  if (plan.length === 0) throw new LocationError('invalid', `Every keyword here already uses a ${radiusMi} mi radius.`);
+
+  const selectSchedule = db.prepare(`SELECT series_id, keyword, target, center, grid_size, spacing_km, language, queue_mode, frequency,
+    weekday, time_of_day, time_zone, next_run_at, created_at, updated_at FROM grid_schedules WHERE series_id = ?`);
+  db.transaction(() => {
+    for (const { monitor, spacing, newId } of plan) {
+      // Re-check inside the transaction: the worker may have claimed the slot since.
+      if (db.prepare(`SELECT 1 FROM grid_searches WHERE series_id = ? AND status = 'pending' LIMIT 1`).get(monitor.series_id)) {
+        throw new LocationError('scan_in_progress', `Can't change the radius while a scan is in progress ("${monitor.keyword}"). Try again in a few minutes.`);
+      }
+      const old = selectSchedule.get(monitor.series_id) as ScheduleRow | undefined;
+      if (!old) throw new LocationError('no_schedule', `"${monitor.keyword}" is no longer scheduled. Reload the page and try again.`);
+      if (selectSchedule.get(newId)) throw new LocationError('duplicate', `"${monitor.keyword}" already has a scheduled ${radiusMi} mi map here.`);
+      insertSchedule(db, {
+        series_id: newId, keyword: monitor.keyword, target: monitor.target, center: monitor.center, grid_size: monitor.grid_size, spacing_km: spacing, language: monitor.language,
+      }, {
+        frequency: old.frequency as GridScheduleFrequency, weekday: old.weekday, time_of_day: old.time_of_day, time_zone: old.time_zone,
+        queue_mode: (old.queue_mode === 'priority' ? 'priority' : 'standard') as GridQueueMode,
+      }, now, true);
+      db.prepare('DELETE FROM grid_schedules WHERE series_id = ?').run(monitor.series_id);
+      // Restarting a past map: it's in use again, so it's no longer retired.
+      db.prepare('DELETE FROM grid_radius_changes WHERE old_series_id = ?').run(newId);
+      db.prepare(`INSERT OR REPLACE INTO grid_radius_changes (old_series_id, new_series_id, old_spacing_km, new_spacing_km, grid_size, changed_at)
+        VALUES (?, ?, ?, ?, ?, ?)`).run(monitor.series_id, newId, monitor.spacing_km, spacing, monitor.grid_size, now);
+      result.changed.push({
+        keyword: monitor.keyword, from_series_id: monitor.series_id, to_series_id: newId,
+        from_radius_mi: radiusMiForSpacing(monitor.spacing_km, monitor.grid_size), to_radius_mi: radiusMiForSpacing(spacing, monitor.grid_size),
+      });
+    }
+  })();
+
+  // The exemption list lives in the control database, so it's written after the maps are swapped.
+  for (const change of result.changed) {
+    if (isWrongCityExempt(change.from_series_id) && !isWrongCityExempt(change.to_series_id)) {
+      setWrongCityExempt([change.to_series_id], `Carried over from ${change.from_series_id} (radius change)`, true);
+    }
+  }
+  return result;
 }

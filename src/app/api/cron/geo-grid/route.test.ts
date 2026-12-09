@@ -150,4 +150,27 @@ describe('/api/cron/geo-grid', () => {
     db.prepare("DELETE FROM grid_searches WHERE series_id LIKE 'grid-burst-%'").run();
     db.prepare("DELETE FROM grid_schedules WHERE series_id LIKE 'grid-burst-%'").run();
   });
+
+  it('skips a claimed map whose schedule was removed while it waited (e.g. retired by a radius change)', async () => {
+    saveCredentials('l', 'p');
+    const ids = Array.from({ length: 12 }, (_, i) => `grid-wait-${i}`);
+    ids.forEach((id) => { schedule(id); makeDue(id); });
+    const db = getDbForProject(projectId);
+    let posts = 0;
+    let taskSeq = 0;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      posts += 1;
+      // While the first maps post, the last one is retired (its schedule removed).
+      if (posts === 1) db.prepare("DELETE FROM grid_schedules WHERE series_id = 'grid-wait-11'").run();
+      await new Promise((r) => setTimeout(r, 5));
+      const body = JSON.parse(String(init?.body)) as unknown[];
+      return new Response(JSON.stringify({ status_code: 20000, tasks: body.map(() => ({ id: `w${++taskSeq}`, status_code: 20100, cost: 0.0018 })) }));
+    }));
+    const result = await (await GET(new NextRequest('http://localhost/api/cron/geo-grid?phase=start', { headers: { authorization: 'Bearer cron-test-secret' } }))).json();
+    expect(result).toMatchObject({ phase: 'start', due: 12, failed: [] });
+    expect(result.started).toHaveLength(11);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM grid_searches WHERE series_id = 'grid-wait-11'").get()).toEqual({ n: 0 });
+    db.prepare("DELETE FROM grid_searches WHERE series_id LIKE 'grid-wait-%'").run();
+    db.prepare("DELETE FROM grid_schedules WHERE series_id LIKE 'grid-wait-%'").run();
+  });
 });

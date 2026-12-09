@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  claimDueGridSchedules, claimDueRankTrackerSchedules, claimDuePromptTrackerSchedules, getCredentials, getPendingGridEntriesForProject,
+  claimDueGridSchedules, claimDueRankTrackerSchedules, claimDuePromptTrackerSchedules, getCredentials, getGridScheduleForProject, getPendingGridEntriesForProject,
   getProjects, getTrackedKeywordsForProject, getTrackedPrompts, pruneGridHistoryForProject, retryClaimedGridSchedule, retryClaimedRankTrackerSchedule, saveGridSearchPendingForProject, type GridSearchEntry,
 } from '@/lib/db';
 import { runPromptChecks } from '@/lib/prompt-tracker';
@@ -94,6 +94,9 @@ async function runStarts(credentials: { login: string; pass: string }) {
   let gridRetries = 0;
   await mapLimited(due, START_CONCURRENCY, async (schedule) => {
     try {
+      // Patch fork: at the weekly burst a claimed map can wait minutes for its turn. If its schedule
+      // was removed meanwhile (keyword deleted, or retired by a radius change), don't scan or bill it.
+      if (!getGridScheduleForProject(schedule.projectId, schedule.series_id)) return;
       const result = await postGridTasksQueue(
         schedule.keyword, schedule.center, schedule.grid_size, schedule.spacing_km, schedule.language,
         credentials.login, credentials.pass, schedule.queue_mode === 'priority' ? 'priority' : 'standard', schedule.series_id,

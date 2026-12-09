@@ -247,6 +247,25 @@ export default async function LocationPage({ params, searchParams }: { params: P
         )}
       </section>
 
+      {location.pastMaps.length > 0 && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-labelledby="loc-past-maps">
+          <h2 id="loc-past-maps" className="text-[15px] font-black">Past maps</h2>
+          <p className="mt-1 text-xs text-slate-500">Maps retired by a radius change. They no longer scan; every scan stays viewable. Don&apos;t compare them with the current maps: a different radius covers a different area.</p>
+          <ul className="mt-3 flex flex-col gap-2 text-sm">
+            {location.pastMaps.map((m) => (
+              <li key={m.series_id} className="flex flex-wrap items-baseline justify-between gap-2 border-t border-slate-100 pt-2">
+                <Link href={keywordUrl(projectId, locationId, m.series_id)} className="font-bold text-blue-600 hover:text-blue-800">
+                  {m.keyword} · {radiusMiForSpacing(m.spacing_km, m.grid_size)} mi
+                </Link>
+                <span className="text-xs text-slate-500">
+                  {m.doneRuns} {m.doneRuns === 1 ? 'scan' : 'scans'} · retired {formatScanDate(m.retired!.changedAt, tz)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <p className="text-xs text-slate-500">Dates are clinic time ({tz}). Avg rank counts every point, with outside the top 20 as 21, like the monthly reports.</p>
       <p className="text-xs"><Link href={clientUrl(projectId)} className="font-semibold text-blue-600 hover:text-blue-800">← Back to {client.name}</Link></p>
     </div>

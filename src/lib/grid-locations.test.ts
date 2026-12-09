@@ -13,8 +13,10 @@ import {
 } from './db';
 import { createMonitor } from './grid-import';
 import { getMonitorRuns, listMonitors } from './grid-report';
+import { isWrongCityExempt, setWrongCityExempt } from './grid-wrong-city-exempt';
+import { spacingKmForRadius } from './grid-radius';
 import {
-  addClient, addKeywordToLocation, addLocation, centerKey, DEMO_PROJECT_ID, deleteKeyword, deleteLocation, getKeywordData, getLocation, listClients, listLocations,
+  addClient, addKeywordToLocation, addLocation, centerKey, changeLocationRadius, DEMO_PROJECT_ID, deleteKeyword, deleteLocation, getKeywordData, getLocation, listClients, listLocations,
   listLocationsWithLatest, locationIdFor, LocationError, MAX_KEYWORD_RUNS, requestRunNow, updateLocationSchedule,
 } from './grid-locations-db';
 import {
@@ -618,5 +620,97 @@ describe('keyword page helpers', () => {
     const bars = trendBars([run('b', 2, now), run('a', 1, before)]);
     expect(bars.map((b) => b.runId)).toEqual(['a', 'b']);
     expect(bars[1]).toMatchObject({ total: 4, top3: 1, top4to10: 1, top11to20: 0, rest: 2 });
+  });
+});
+
+describe('change radius', () => {
+  const center = '40.678200,-73.944200';
+  function brooklyn() {
+    const p = project();
+    const target = `Flourish Test (cid:${CID})`;
+    const pt = seedRun(p, { keyword: 'physical therapy', target, center, ts: NOW - 30 * DAY, pinned: true, scheduled: true, spacing_km: 2.0117 });
+    seedRun(p, { keyword: 'physical therapy', target, center, ts: NOW - 7 * DAY, spacing_km: 2.0117 });
+    const sw = seedRun(p, { keyword: 'shockwave therapy', target, center, ts: NOW - 7 * DAY, scheduled: true, spacing_km: 2.0117 });
+    const [location] = listLocations(p);
+    return { p, target, location, pt: pt.series, sw: sw.series };
+  }
+  const schedule = (p: string, series: string) => getDbForProject(p).prepare('SELECT * FROM grid_schedules WHERE series_id = ?').get(series) as Record<string, unknown> | undefined;
+
+  it('starts a new map per keyword at the new radius, scanning now, and retires the old one with its scans', () => {
+    const { p, target, location, pt, sw } = brooklyn();
+    const oldSchedule = schedule(p, pt)!;
+    const result = changeLocationRadius(p, location.id, 1.5, NOW);
+    const spacing = spacingKmForRadius(1.5, 9);
+    const newPt = gridSeriesId('physical therapy', center, 9, spacing, target, 'English');
+    expect(result.changed.map((c) => [c.keyword, c.from_radius_mi, c.to_radius_mi])).toEqual([['physical therapy', 5, 1.5], ['shockwave therapy', 5, 1.5]]);
+    expect(result.changed[0].to_series_id).toBe(newPt);
+
+    // Old: no schedule, every scan (and the pin) kept. New: same schedule, due now.
+    expect(schedule(p, pt)).toBeUndefined();
+    expect(schedule(p, sw)).toBeUndefined();
+    expect(getDbForProject(p).prepare('SELECT COUNT(*) AS n FROM grid_searches WHERE series_id = ?').get(pt)).toEqual({ n: 2 });
+    expect(getDbForProject(p).prepare('SELECT pinned FROM grid_searches WHERE series_id = ? AND pinned = 1').get(pt)).toEqual({ pinned: 1 });
+    expect(schedule(p, newPt)).toMatchObject({
+      spacing_km: spacing, center, target, grid_size: 9, frequency: oldSchedule.frequency, weekday: oldSchedule.weekday,
+      time_of_day: oldSchedule.time_of_day, time_zone: oldSchedule.time_zone, next_run_at: NOW,
+    });
+
+    // Same location; the old maps move to Past maps.
+    const [after] = listLocations(p);
+    expect(after.id).toBe(location.id);
+    expect(after.monitors.map((m) => m.series_id).sort()).toEqual(result.changed.map((c) => c.to_series_id).sort());
+    expect(after.monitors.every((m) => m.replaces && m.retired === null)).toBe(true);
+    expect(after.pastMaps.map((m) => m.series_id).sort()).toEqual([pt, sw].sort());
+    expect(after.pastMaps.every((m) => m.retired?.changedAt === NOW)).toBe(true);
+    expect(listClients().find((c) => c.project.id === p)!.keywords).toBe(2);
+
+    // A past map's page still loads.
+    expect(getKeywordData(p, location.id, pt).monitor.retired?.replacedBy).toBe(newPt);
+
+    // The reporting API points each way.
+    const monitors = listMonitors({ project: p });
+    const old = monitors.find((m) => m.monitor_id === pt)!;
+    const fresh = monitors.find((m) => m.monitor_id === newPt)!;
+    expect(old).toMatchObject({ replaced_by: newPt, replaces: null, radius_mi: 5, schedule: null });
+    expect(old.retired_at).toBe(new Date(NOW).toISOString());
+    expect(fresh).toMatchObject({ replaced_by: null, replaces: pt, radius_mi: 1.5, runs: 0 });
+  });
+
+  it('refuses the demo project, bad radii, no-op changes and scans in progress', () => {
+    const { p, location } = brooklyn();
+    expect(() => changeLocationRadius(p, location.id, 0.2, NOW)).toThrow(/between/);
+    expect(() => changeLocationRadius(p, location.id, 5, NOW)).toThrow(/already uses/);
+    getDbForProject(p).prepare('UPDATE grid_schedules SET next_run_at = ?').run(NOW - 1000);
+    expect(() => changeLocationRadius(p, location.id, 1.5, NOW)).toThrow(/scan is in progress/);
+    expect(listLocations(p)[0].pastMaps).toHaveLength(0);
+    expect(() => changeLocationRadius(DEMO_PROJECT_ID, location.id, 1.5, NOW)).toThrow(/one-time/);
+  });
+
+  it('carries a wrong-city exemption over and can go back to the old radius, restarting the old map', () => {
+    const { p, location, pt } = brooklyn();
+    setWrongCityExempt([pt], 'test', true);
+    const first = changeLocationRadius(p, location.id, 1.5, NOW);
+    const newPt = first.changed.find((c) => c.keyword === 'physical therapy')!.to_series_id;
+    expect(isWrongCityExempt(newPt)).toBe(true);
+
+    // The 1.5 mi map's first scan came in.
+    seedRun(p, { keyword: 'physical therapy', target: `Flourish Test (cid:${CID})`, center, ts: NOW + 60_000, spacing_km: spacingKmForRadius(1.5, 9) });
+    getDbForProject(p).prepare('UPDATE grid_schedules SET next_run_at = ?, created_at = ?, updated_at = ?').run(NOW + 7 * DAY, NOW - DAY, NOW - DAY);
+    const back = changeLocationRadius(p, location.id, 5, NOW + DAY);
+    expect(back.changed.find((c) => c.keyword === 'physical therapy')!.to_series_id).toBe(pt);
+    const [after] = listLocations(p);
+    expect(after.monitors.map((m) => m.series_id)).toContain(pt);
+    expect(after.monitors.find((m) => m.series_id === pt)!.retired).toBeNull();
+    expect(after.pastMaps.map((m) => m.series_id)).toContain(newPt);
+  });
+
+  it('deleting the location removes past maps too', () => {
+    const { p, location } = brooklyn();
+    changeLocationRadius(p, location.id, 1.5, NOW);
+    getDbForProject(p).prepare('UPDATE grid_schedules SET next_run_at = ?, created_at = ?, updated_at = ?').run(NOW + 7 * DAY, NOW - DAY, NOW - DAY);
+    deleteLocation(p, location.id, NOW + DAY);
+    expect(listLocations(p)).toHaveLength(0);
+    expect(getDbForProject(p).prepare('SELECT COUNT(*) AS n FROM grid_searches').get()).toEqual({ n: 0 });
+    expect(getDbForProject(p).prepare('SELECT COUNT(*) AS n FROM grid_radius_changes').get()).toEqual({ n: 0 });
   });
 });

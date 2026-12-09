@@ -3,10 +3,11 @@
 import { useActionState, useEffect, useState, useTransition, type FormEvent } from 'react';
 import { Play, Plus, Settings } from 'lucide-react';
 import {
-  addClientAction, addKeywordAction, deleteKeywordAction, deleteLocationAction, runNowAction, updateScheduleAction, type ActionState,
+  addClientAction, addKeywordAction, changeRadiusAction, deleteKeywordAction, deleteLocationAction, runNowAction, updateScheduleAction, type ActionState,
 } from '../clients/actions';
 import Modal, { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, FormMessage, INPUT, LABEL, useKeepFormAction } from './Modal';
 import ScheduleFields, { type ScheduleDefaults } from './ScheduleFields';
+import { RADIUS_OPTIONS_MI } from '@/lib/grid-radius';
 
 const EMPTY: ActionState = {};
 
@@ -208,6 +209,71 @@ export function KeywordSettingsButton(props: KeywordSettingsProps) {
   );
 }
 
+/**
+ * Change radius: pick a radius, review what it means for reporting, then confirm. Use it case by case,
+ * e.g. 1.5 mi for a clinic in a dense city where 5 mi reaches areas its patients don't come from.
+ */
+function ChangeRadiusForm({ projectId, locationId, radiusMi, scheduledKeywords, mapCostText }: {
+  projectId: string; locationId: string; radiusMi: number | null; scheduledKeywords: number; mapCostText: string;
+}) {
+  const [state, dispatch, pending] = useActionState(changeRadiusAction.bind(null, projectId, locationId), EMPTY);
+  const [, startTransition] = useTransition();
+  const [radius, setRadius] = useState('');
+  const [reviewing, setReviewing] = useState(false);
+  const maps = scheduledKeywords === 1 ? 'map' : 'maps';
+
+  useEffect(() => {
+    if (state.message) { setRadius(''); setReviewing(false); }
+    if (state.error) setReviewing(false);
+  }, [state]);
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!radius) return;
+    if (!reviewing) { setReviewing(true); return; }
+    const formData = new FormData();
+    formData.set('radius_mi', radius);
+    startTransition(() => dispatch(formData));
+  };
+
+  return (
+    <form onSubmit={submit} className="mt-1 flex flex-col gap-3">
+      {!reviewing ? (
+        <>
+          <div>
+            <label htmlFor="change-radius" className={LABEL}>Change radius</label>
+            <select id="change-radius" value={radius} onChange={(e) => setRadius(e.target.value)} className={INPUT}>
+              <option value="">Pick a new radius…</option>
+              {RADIUS_OPTIONS_MI.filter((r) => r !== radiusMi).map((r) => <option key={r} value={String(r)}>{r} mi</option>)}
+            </select>
+            <p className="mt-1 text-xs text-slate-500">Only for clients where {radiusMi ?? 5} mi doesn&apos;t fit, e.g. a dense city where the outer grid reaches areas patients don&apos;t come from.</p>
+          </div>
+          <FormMessage state={state} />
+          <button type="submit" disabled={!radius} className={`${BTN_SECONDARY} self-start`}>Review</button>
+        </>
+      ) : (
+        <>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+            <p className="font-black">Move {scheduledKeywords === 1 ? 'this location\'s map' : `all ${scheduledKeywords} ${maps}`} {radiusMi != null ? `from ${radiusMi} mi ` : ''}to {radius} mi?</p>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              <li><strong>No data is lost.</strong> Every past scan stays viewable under Past maps.</li>
+              <li><strong>The trend starts over.</strong> A {radius} mi map can&apos;t be compared with the old one, so its first scan becomes the new starting point. Don&apos;t put month-over-month numbers from before and after the switch side by side in a report.</li>
+              <li><strong>Expect the numbers to jump.</strong> A tighter grid usually shows a better average rank because it drops the far edges. That reflects the area that matters, not an SEO win.</li>
+              <li><strong>The old {maps} stop scanning.</strong> Reports and the API move to the new {maps} once {scheduledKeywords === 1 ? 'its' : 'their'} first scan is in.</li>
+              <li>The first {scheduledKeywords === 1 ? 'scan starts' : 'scans start'} <strong>right away</strong> ({mapCostText} per map), then {scheduledKeywords === 1 ? 'it keeps' : 'they keep'} the current schedule.</li>
+            </ul>
+          </div>
+          <FormMessage state={state} />
+          <div className="flex gap-2">
+            <button type="submit" disabled={pending} className={BTN_PRIMARY}>{pending ? 'Changing…' : `Change to ${radius} mi and start scan`}</button>
+            <button type="button" disabled={pending} onClick={() => setReviewing(false)} className={BTN_SECONDARY}>Back</button>
+          </div>
+        </>
+      )}
+    </form>
+  );
+}
+
 /** Run now for one keyword (seriesId) or the whole location (null). */
 export function RunNowButton({ projectId, locationId, seriesId, label }: { projectId: string; locationId: string; seriesId: string | null; label: string }) {
   const [state, setState] = useState<ActionState>(EMPTY);
@@ -240,7 +306,15 @@ export interface LocationSettingsProps {
   timeZone: string;
   gridText: string;
   keywordCount: number;
+  /** Maps retired by a radius change, deleted with the location. */
+  pastMapCount: number;
   oneTimeOnly: boolean;
+  /** The radius the location's maps share, or null when they differ. */
+  radiusMi: number | null;
+  /** Scheduled keywords (each gets a new map on a radius change). */
+  scheduledKeywords: number;
+  /** "about $0.10" for one scan of one map. */
+  mapCostText: string;
 }
 
 export function LocationSettingsButton(props: LocationSettingsProps) {
@@ -251,7 +325,7 @@ export function LocationSettingsButton(props: LocationSettingsProps) {
   );
 }
 
-function LocationSettings({ projectId, locationId, locationName, schedule, timeZone, gridText, keywordCount, oneTimeOnly }: LocationSettingsProps) {
+function LocationSettings({ projectId, locationId, locationName, schedule, timeZone, gridText, keywordCount, pastMapCount, oneTimeOnly, radiusMi, scheduledKeywords, mapCostText }: LocationSettingsProps) {
   const [saveState, save, saving] = useKeepFormAction(updateScheduleAction.bind(null, projectId, locationId), EMPTY);
   return (
     <div className="flex flex-col gap-5">
@@ -275,13 +349,17 @@ function LocationSettings({ projectId, locationId, locationName, schedule, timeZ
       <section className="flex flex-col gap-1.5 border-t border-slate-100 pt-4 dark:border-slate-800">
         <h3 className="text-sm font-black">Grid</h3>
         <p className="text-sm text-slate-700 dark:text-slate-300">{gridText}</p>
-        <p className="text-xs text-slate-500">The grid can&apos;t be changed: a different grid would not compare with past scans. To use a new grid, add the location again.</p>
+        {oneTimeOnly ? (
+          <p className="text-xs text-slate-500">One-time scans keep the grid they ran with.</p>
+        ) : (
+          <ChangeRadiusForm projectId={projectId} locationId={locationId} radiusMi={radiusMi} scheduledKeywords={scheduledKeywords} mapCostText={mapCostText} />
+        )}
       </section>
 
       <DeleteConfirm
         expected={locationName}
         what="location"
-        detail={`Deletes all ${keywordCount} ${keywordCount === 1 ? 'keyword' : 'keywords'} at this location, every past scan (the starting points too) and the schedule.`}
+        detail={`Deletes all ${keywordCount} ${keywordCount === 1 ? 'keyword' : 'keywords'} at this location${pastMapCount ? ` and ${pastMapCount} past ${pastMapCount === 1 ? 'map' : 'maps'}` : ''}, every past scan (the starting points too) and the schedule.`}
         action={deleteLocationAction.bind(null, projectId, locationId)}
       />
     </div>

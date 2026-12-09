@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import {
-  addClient, addKeywordToLocation, addLocation, deleteKeyword, deleteLocation, DEMO_PROJECT_ID, getLocation, LocationError, locationIdFor, requestRunNow,
+  addClient, addKeywordToLocation, addLocation, changeLocationRadius, deleteKeyword, deleteLocation, DEMO_PROJECT_ID, getLocation, LocationError, locationIdFor, requestRunNow,
   updateLocationSchedule, type LocationScheduleInput,
 } from '@/lib/grid-locations-db';
 import { getCredentials, gridSeriesId, saveGridSearchPendingForProject, type GridQueueMode, type GridScheduleFrequency, type GridSearchEntry } from '@/lib/db';
@@ -117,6 +117,20 @@ export async function updateScheduleAction(projectId: string, locationId: string
   }
 }
 
+/** "Change radius": new maps at the new radius scan right away; the old maps stop and stay as past maps. */
+export async function changeRadiusAction(projectId: string, locationId: string, _prev: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const radiusMi = Number.parseFloat(text(formData, 'radius_mi'));
+    const result = changeLocationRadius(projectId, locationId, radiusMi);
+    revalidatePath(clientUrl(projectId), 'layout');
+    const n = result.changed.length;
+    const left = result.unchanged.length ? ` ${result.unchanged.join(', ')} already used ${radiusMi} mi.` : '';
+    return { message: `Moved ${n} ${n === 1 ? 'map' : 'maps'} to ${radiusMi} mi. The first ${n === 1 ? 'scan starts' : 'scans start'} within a minute; the old ${n === 1 ? 'map is' : 'maps are'} kept under Past maps.${left}` };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
 export async function deleteLocationAction(projectId: string, locationId: string, _prev: ActionState, formData: FormData): Promise<ActionState> {
   try {
     const location = getLocation(projectId, locationId);
@@ -136,13 +150,13 @@ export async function deleteKeywordAction(projectId: string, locationId: string,
   let locationLeft = true;
   try {
     const location = getLocation(projectId, locationId);
-    const monitor = location?.monitors.find((m) => m.series_id === seriesId);
+    const monitor = location ? [...location.monitors, ...location.pastMaps].find((m) => m.series_id === seriesId) : undefined;
     if (!location || !monitor) return { error: 'Keyword not found.' };
     if (text(formData, 'confirm').trim().toLowerCase() !== monitor.keyword.trim().toLowerCase()) {
       return { error: `Type "${monitor.keyword}" to confirm.` };
     }
     deleteKeyword(projectId, locationId, seriesId);
-    locationLeft = location.monitors.length > 1;
+    locationLeft = location.monitors.length + location.pastMaps.length > 1;
   } catch (error) {
     return failure(error);
   }
