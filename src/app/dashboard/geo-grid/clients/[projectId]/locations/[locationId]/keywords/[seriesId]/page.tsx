@@ -169,8 +169,10 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
       )}
       {monitor.replaces && (
         <div role="note" className="rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-sm text-blue-950">
-          Started {formatScanDate(monitor.replaces.changedAt, tz)} after a radius change, so its first scan is the starting point.{' '}
-          <Link href={keywordUrl(projectId, locationId, monitor.replaces.seriesId)} className="font-bold text-blue-700 hover:text-blue-900">Earlier scans are on the past map →</Link>
+          {monitor.pinnedRun && monitor.pinnedRun.ts < monitor.replaces.changedAt
+            ? `Back in use since ${formatScanDate(monitor.replaces.changedAt, tz)} after a radius change; it keeps its starting point.`
+            : `Started ${formatScanDate(monitor.replaces.changedAt, tz)} after a radius change, so its first scan is the starting point.`}{' '}
+          <Link href={keywordUrl(projectId, locationId, monitor.replaces.seriesId)} className="font-bold text-blue-700 hover:text-blue-900">Scans at the other radius are on the past map →</Link>
         </div>
       )}
 
