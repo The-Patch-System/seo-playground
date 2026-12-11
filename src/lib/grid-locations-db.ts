@@ -31,7 +31,7 @@ const RECENT_CLAIM_MS = 2 * 60_000;
 /** A scan started this recently counts as in progress even if it already finished posting. */
 const RECENT_RUN_MS = 10 * 60_000;
 
-export type LocationErrorCode = 'not_found' | 'invalid' | 'duplicate' | 'scan_in_progress' | 'no_schedule';
+export type LocationErrorCode = 'not_found' | 'invalid' | 'duplicate' | 'scan_in_progress' | 'no_schedule' | 'paused';
 
 export class LocationError extends Error {
   constructor(public code: LocationErrorCode, message: string) {
@@ -91,6 +91,8 @@ export interface ScheduleInfo {
   queue_mode: GridQueueMode;
   next_run_at: number;
   updated_at: number;
+  /** Set while the location's scans are paused: no scheduled scans run, settings and history are kept. */
+  paused_at?: number | null;
 }
 
 export interface RunHeader {
@@ -160,6 +162,7 @@ interface ScheduleRow {
   series_id: string; keyword: string; target: string; center: string; grid_size: number; spacing_km: number; language: string;
   queue_mode: string; frequency: string; weekday: number | null; time_of_day: string; time_zone: string;
   next_run_at: number; created_at: number; updated_at: number;
+  paused_at?: number | null;
 }
 
 interface SeriesRow {
@@ -181,6 +184,7 @@ function scheduleFromRow(row: ScheduleRow): ScheduleInfo {
     queue_mode: (row.queue_mode ?? 'standard') as GridQueueMode,
     next_run_at: row.next_run_at,
     updated_at: row.updated_at,
+    paused_at: row.paused_at ?? null,
   };
 }
 
@@ -203,7 +207,7 @@ function readMonitors(db: Database.Database): MonitorInfo[] {
       SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done_runs, MIN(ts) AS first_ts
     FROM grid_searches GROUP BY series_id`).all() as SeriesRow[];
   const schedules = db.prepare(`SELECT series_id, keyword, target, center, grid_size, spacing_km, language, queue_mode, frequency,
-      weekday, time_of_day, time_zone, next_run_at, created_at, updated_at FROM grid_schedules`).all() as ScheduleRow[];
+      weekday, time_of_day, time_zone, next_run_at, created_at, updated_at, paused_at FROM grid_schedules`).all() as ScheduleRow[];
   const pinned = db.prepare(`SELECT id, series_id, ts, status, pinned FROM grid_searches WHERE pinned = 1`)
     .all() as Array<{ id: string; series_id: string; ts: number; status: string; pinned: number }>;
   const pending = db.prepare(`SELECT id, series_id, ts, status, pinned, grid_size, results, task_ids FROM grid_searches WHERE status = 'pending' ORDER BY ts DESC`)
@@ -337,7 +341,7 @@ export function listClients(): ClientSummary[] {
     const db = getDbForProject(project.id);
     const monitors = readMonitors(db);
     const last = db.prepare(`SELECT MAX(ts) AS ts FROM grid_searches WHERE status = 'done'`).get() as { ts: number | null };
-    const nextTimes = monitors.map((m) => m.schedule?.next_run_at).filter((t): t is number => t != null);
+    const nextTimes = monitors.filter((m) => m.schedule?.paused_at == null).map((m) => m.schedule?.next_run_at).filter((t): t is number => t != null);
     out.push({
       project: { id: project.id, name: project.name, domain: project.domain, createdAt: project.createdAt },
       locations: new Set(monitors.map((m) => locationIdFor(project.id, m.target, m.center))).size,
@@ -478,9 +482,10 @@ function scanActivity(db: Database.Database, monitor: MonitorInfo, now: number):
   if (monitor.pendingRun) return 'A scan is running.';
   const recent = db.prepare(`SELECT 1 FROM grid_searches WHERE series_id = ? AND ts > ? LIMIT 1`).get(monitor.series_id, now - RECENT_RUN_MS);
   if (recent) return 'A scan started in the last 10 minutes.';
-  const schedule = db.prepare('SELECT next_run_at, created_at, updated_at FROM grid_schedules WHERE series_id = ?')
-    .get(monitor.series_id) as { next_run_at: number; created_at: number; updated_at: number } | undefined;
-  if (schedule && schedule.next_run_at <= now) return 'A scan is queued and starts within a minute.';
+  const schedule = db.prepare('SELECT next_run_at, created_at, updated_at, paused_at FROM grid_schedules WHERE series_id = ?')
+    .get(monitor.series_id) as { next_run_at: number; created_at: number; updated_at: number; paused_at: number | null } | undefined;
+  // A paused schedule is never claimed, so a due slot it kept from before the pause isn't queued.
+  if (schedule && schedule.paused_at == null && schedule.next_run_at <= now) return 'A scan is queued and starts within a minute.';
   // The worker's claim moves next_run_at forward and stamps updated_at, then spends a few seconds posting
   // before the pending run is saved. A just-created schedule (created_at = updated_at) was never claimed.
   if (schedule && schedule.updated_at !== schedule.created_at && schedule.updated_at > now - RECENT_CLAIM_MS) {
@@ -542,7 +547,7 @@ export function updateLocationSchedule(projectId: string, locationId: string, ra
   }
   const db = getDbForProject(projectId);
   const select = db.prepare(`SELECT series_id, keyword, target, center, grid_size, spacing_km, language, queue_mode, frequency,
-    weekday, time_of_day, time_zone, next_run_at, created_at, updated_at FROM grid_schedules WHERE series_id = ?`);
+    weekday, time_of_day, time_zone, next_run_at, created_at, updated_at, paused_at FROM grid_schedules WHERE series_id = ?`);
   // Patch fork: new settings start a fresh slot, so any retry chain (retry_slot_at, unclear_posts) is cleared.
   const update = db.prepare(`UPDATE grid_schedules SET queue_mode = ?, frequency = ?, weekday = ?, time_of_day = ?, next_run_at = ?, updated_at = ?,
     retry_slot_at = NULL, unclear_posts = 0 WHERE series_id = ?`);
@@ -590,9 +595,13 @@ export function requestRunNow(projectId: string, locationId: string, seriesId: s
   const setDue = db.prepare('UPDATE grid_schedules SET next_run_at = ?, updated_at = ?, retry_slot_at = NULL, unclear_posts = 0 WHERE series_id = ? AND next_run_at = ?');
   db.transaction(() => {
     for (const monitor of monitors) {
-      const schedule = db.prepare('SELECT next_run_at FROM grid_schedules WHERE series_id = ?').get(monitor.series_id) as { next_run_at: number } | undefined;
+      const schedule = db.prepare('SELECT next_run_at, paused_at FROM grid_schedules WHERE series_id = ?').get(monitor.series_id) as { next_run_at: number; paused_at: number | null } | undefined;
       if (!schedule) {
         result.skipped.push({ series_id: monitor.series_id, keyword: monitor.keyword, reason: 'Not scheduled (one-time scan).' });
+        continue;
+      }
+      if (schedule.paused_at != null) {
+        result.skipped.push({ series_id: monitor.series_id, keyword: monitor.keyword, reason: 'Scans are paused. Resume them in the location settings first.' });
         continue;
       }
       const busy = scanActivity(db, monitor, now);
@@ -603,6 +612,68 @@ export function requestRunNow(projectId: string, locationId: string, seriesId: s
       if (setDue.run(now, now, monitor.series_id, schedule.next_run_at).changes === 1) result.queued.push(monitor.series_id);
     }
   })();
+  return result;
+}
+
+/** Adding a keyword or changing the radius starts a scan right away, so neither runs while scans are paused. */
+function refuseWhilePaused(location: LocationGroup, what: string): void {
+  if (location.monitors.some((m) => m.schedule?.paused_at != null)) {
+    throw new LocationError('paused', `Scans are paused at this location. Resume them in Settings before you ${what}.`);
+  }
+}
+
+export interface PauseResult {
+  /** Keywords whose scans were paused or resumed by this call. */
+  changed: number;
+  /** Keywords already in that state. */
+  unchanged: number;
+}
+
+/**
+ * "Pause scans": stops every scheduled scan at a location, e.g. when a client drops SEO, without
+ * deleting anything. The maps, their scan history (the starting point too) and the schedule settings
+ * are kept; the worker just never claims a paused schedule. A scan already running finishes.
+ */
+export function pauseLocationScans(projectId: string, locationId: string, now = Date.now()): PauseResult {
+  const location = requireLocation(projectId, locationId);
+  const scheduled = location.monitors.filter((m) => m.schedule);
+  if (scheduled.length === 0) throw new LocationError('invalid', 'This location only has one-time scans, so there is nothing to pause.');
+  const db = getDbForProject(projectId);
+  // updated_at isn't stamped: it is how scanActivity spots a slot the worker just claimed.
+  const pause = db.prepare('UPDATE grid_schedules SET paused_at = ?, retry_slot_at = NULL, unclear_posts = 0 WHERE series_id = ? AND paused_at IS NULL');
+  const result: PauseResult = { changed: 0, unchanged: 0 };
+  db.transaction(() => {
+    for (const monitor of scheduled) {
+      if (pause.run(now, monitor.series_id).changes === 1) result.changed += 1;
+      else result.unchanged += 1;
+    }
+  })();
+  return result;
+}
+
+/**
+ * "Resume scans": undoes a pause. Each keyword goes back to its saved schedule from the next regular
+ * slot; slots missed while paused are not made up.
+ */
+export function resumeLocationScans(projectId: string, locationId: string, now = Date.now()): PauseResult {
+  const location = requireLocation(projectId, locationId);
+  const db = getDbForProject(projectId);
+  const select = db.prepare(`SELECT series_id, keyword, target, center, grid_size, spacing_km, language, queue_mode, frequency,
+    weekday, time_of_day, time_zone, next_run_at, created_at, updated_at, paused_at FROM grid_schedules WHERE series_id = ?`);
+  const resume = db.prepare('UPDATE grid_schedules SET paused_at = NULL, next_run_at = ?, updated_at = ?, retry_slot_at = NULL, unclear_posts = 0 WHERE series_id = ? AND paused_at IS NOT NULL');
+  const result: PauseResult = { changed: 0, unchanged: 0 };
+  db.transaction(() => {
+    for (const monitor of location.monitors) {
+      const row = select.get(monitor.series_id) as ScheduleRow | undefined;
+      if (!row) continue;
+      if (row.paused_at == null) { result.unchanged += 1; continue; }
+      const next = nextGridScheduleRun({
+        frequency: row.frequency as GridScheduleFrequency, weekday: row.weekday, time_of_day: row.time_of_day, time_zone: row.time_zone,
+      }, now);
+      if (resume.run(next, now, monitor.series_id).changes === 1) result.changed += 1;
+    }
+  })();
+  if (result.changed === 0 && result.unchanged === 0) throw new LocationError('invalid', 'This location only has one-time scans, so there is nothing to resume.');
   return result;
 }
 
@@ -671,6 +742,7 @@ export function addKeywordToLocation(
   if (!location.monitors.some((m) => m.schedule)) {
     throw new LocationError('invalid', 'This location only has one-time scans. Add the location again from the client page to start tracking it.');
   }
+  refuseWhilePaused(location, 'add a keyword');
   const base = mostCommonConfigMonitor(location.monitors.filter((m) => m.schedule));
   const db = getDbForProject(projectId);
   const seriesId = gridSeriesId(keyword, base.center, base.grid_size, base.spacing_km, base.target, base.language);
@@ -820,6 +892,7 @@ export function changeLocationRadius(projectId: string, locationId: string, radi
   if (scheduled.length === 0) {
     throw new LocationError('invalid', 'This location only has one-time scans. Add the location again from the client page to start tracking it.');
   }
+  refuseWhilePaused(location, 'change the radius');
   const db = getDbForProject(projectId);
   const result: RadiusChangeResult = { changed: [], unchanged: [] };
   const plan: Array<{ monitor: MonitorInfo; spacing: number; newId: string }> = [];
@@ -836,7 +909,7 @@ export function changeLocationRadius(projectId: string, locationId: string, radi
   if (plan.length === 0) throw new LocationError('invalid', `Every keyword here already uses a ${radiusMi} mi radius.`);
 
   const selectSchedule = db.prepare(`SELECT series_id, keyword, target, center, grid_size, spacing_km, language, queue_mode, frequency,
-    weekday, time_of_day, time_zone, next_run_at, created_at, updated_at FROM grid_schedules WHERE series_id = ?`);
+    weekday, time_of_day, time_zone, next_run_at, created_at, updated_at, paused_at FROM grid_schedules WHERE series_id = ?`);
   db.transaction(() => {
     for (const { monitor, spacing, newId } of plan) {
       // Re-check inside the transaction: the worker may have claimed the slot since.

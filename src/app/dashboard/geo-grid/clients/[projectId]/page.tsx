@@ -42,7 +42,7 @@ export default async function ClientPage({ params }: { params: Params }) {
   const keywordCount = locations.reduce((s, l) => s + l.monitors.length, 0);
   const addresses = getListingAddresses(locations.map((l) => l.cid));
   // Also refresh while a just-added or Run-now scan waits for the worker (about a minute).
-  const anyScanning = locations.some((l) => l.monitors.some((m) => m.pendingRun || (m.schedule != null && m.schedule.next_run_at <= Date.now() + 60_000)));
+  const anyScanning = locations.some((l) => l.monitors.some((m) => m.pendingRun || (m.schedule != null && m.schedule.paused_at == null && m.schedule.next_run_at <= Date.now() + 60_000)));
 
   return (
     <div className="flex flex-col gap-4">

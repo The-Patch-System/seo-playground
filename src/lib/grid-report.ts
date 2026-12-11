@@ -15,6 +15,7 @@ type GridRowWithResults = GridRow & { results: string | null };
 
 interface ScheduleRow {
   series_id: string; frequency: string; weekday: number | null; time_of_day: string; time_zone: string; next_run_at: number;
+  paused_at: number | null;
 }
 
 function center(value: string) {
@@ -70,7 +71,10 @@ function scheduleOf(row: ScheduleRow | undefined) {
     day_of_month: row.frequency === 'monthly' ? row.weekday : null,
     time_of_day: row.time_of_day,
     time_zone: row.time_zone,
-    next_run_at: new Date(row.next_run_at).toISOString(),
+    /** Patch fork: a paused map keeps its history but doesn't scan, so it has no next run. */
+    paused: row.paused_at != null,
+    paused_at: row.paused_at != null ? new Date(row.paused_at).toISOString() : null,
+    next_run_at: row.paused_at != null ? null : new Date(row.next_run_at).toISOString(),
   };
 }
 
@@ -161,7 +165,7 @@ export function listMonitors(filter: { q?: string; cid?: string; project?: strin
     if (filter.project && filter.project !== project.id) continue;
     const db = getDbForProject(project.id);
     const rows = db.prepare(`SELECT ${COLUMNS} FROM grid_searches ORDER BY ts DESC`).all() as GridRow[];
-    const scheduleRows = db.prepare('SELECT series_id, keyword, target, center, grid_size, spacing_km, language, frequency, weekday, time_of_day, time_zone, next_run_at FROM grid_schedules')
+    const scheduleRows = db.prepare('SELECT series_id, keyword, target, center, grid_size, spacing_km, language, frequency, weekday, time_of_day, time_zone, next_run_at, paused_at FROM grid_schedules')
       .all() as Array<ScheduleRow & { keyword: string; target: string; center: string; grid_size: number; spacing_km: number; language: string }>;
     const schedules = new Map(scheduleRows.map((row) => [row.series_id, row]));
     const bySeries = new Map<string, GridSearchEntry[]>();
