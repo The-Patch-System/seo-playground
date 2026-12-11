@@ -130,9 +130,12 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
   const bars = trendBars(data.runs.filter((run) => run.status === 'done'));
   const pending = monitor.pendingRun;
   // A scan that is due (just added, or Run now) is claimed by the worker within about a minute.
-  const startingSoon = !pending && monitor.schedule != null && monitor.schedule.next_run_at <= Date.now() + 60_000;
+  // A paused schedule (client dropped SEO) keeps its settings but never runs, so it has no next scan.
+  const paused = monitor.schedule?.paused_at != null;
+  const active = monitor.schedule && !paused ? monitor.schedule : null;
+  const startingSoon = !pending && active != null && active.next_run_at <= Date.now() + 60_000;
   // Due for 5+ minutes with nothing running: the worker isn't picking it up, so don't pretend it's starting.
-  const overdue = startingSoon && monitor.schedule!.next_run_at < Date.now() - 5 * 60_000;
+  const overdue = startingSoon && active!.next_run_at < Date.now() - 5 * 60_000;
   const radiusMi = radiusMiForSpacing(monitor.spacing_km, monitor.grid_size);
   const total = selected?.points.length ?? monitor.grid_size ** 2;
 
@@ -218,14 +221,16 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
                 ? `${done.length ? 'Scan' : 'First scan'} hasn't started yet`
                 : startingSoon
                 ? `${done.length ? 'Scan' : 'First scan'} starting within a minute`
-                : monitor.schedule
-                ? `${describeSchedule(monitor.schedule)} · Next ${formatScanDate(monitor.schedule.next_run_at, tz)}`
+                : paused
+                ? `${describeSchedule(monitor.schedule)} · Resume in the location settings`
+                : active
+                ? `${describeSchedule(active)} · Next ${formatScanDate(active.next_run_at, tz)}`
                 : monitor.retired
                 ? 'Past map · no longer scans'
                 : 'One-time scan · not tracked'}
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            {monitor.schedule && <RunNowButton projectId={projectId} locationId={locationId} seriesId={monitor.series_id} label="Run now" />}
+            {active && <RunNowButton projectId={projectId} locationId={locationId} seriesId={monitor.series_id} label="Run now" />}
             <KeywordSettingsButton {...keywordSettingsProps(projectId, location, monitor)} />
           </div>
         </div>
@@ -249,10 +254,11 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
               <p className="font-black text-slate-900">No scans yet</p>
               <p className="mt-1">
                 {overdue
-                  ? `The first scan was due at ${formatScanDateTime(monitor.schedule!.next_run_at, tz)} clinic time and hasn't started. Scans usually start within a minute, so the scan worker may be down: tell Trazon if this doesn't change in a few minutes.`
+                  ? `The first scan was due at ${formatScanDateTime(active!.next_run_at, tz)} clinic time and hasn't started. Scans usually start within a minute, so the scan worker may be down: tell Trazon if this doesn't change in a few minutes.`
                   : startingSoon
                   ? 'The first scan starts within a minute, then a progress bar shows here while it runs (usually 5–10 minutes). This page refreshes by itself.'
-                  : monitor.schedule ? `The first scan runs ${formatScanDateTime(monitor.schedule.next_run_at, tz)} clinic time.` : 'This keyword is not scheduled.'}
+                  : paused ? 'Scans are paused at this location.'
+                  : active ? `The first scan runs ${formatScanDateTime(active.next_run_at, tz)} clinic time.` : 'This keyword is not scheduled.'}
               </p>
             </div>
           )
@@ -291,7 +297,7 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
               </div>
             ) : (
               <p className="mt-2.5 text-xs text-slate-500">
-                First scan for this keyword.{monitor.schedule ? ` Changes show from the next scan on ${formatScanDate(monitor.schedule.next_run_at, tz)}.` : ''}
+                First scan for this keyword.{active ? ` Changes show from the next scan on ${formatScanDate(active.next_run_at, tz)}.` : ''}
               </p>
             )}
 
@@ -411,7 +417,7 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
                 <><b>Competitors appear when the scan finishes.</b> Every point records the full top 20, so this fills in automatically.</>
               ) : selected ? (
                 <><b>Competitors appear after the first scan run here.</b> This scan was imported from Semrush, which only kept your own rank at each point.
-                  {monitor.schedule ? ` The next scan runs ${formatScanDate(monitor.schedule.next_run_at, tz)}.` : ''}</>
+                  {active ? ` The next scan runs ${formatScanDate(active.next_run_at, tz)}.` : ''}</>
               ) : (
                 <><b>No scans yet.</b></>
               )}
@@ -482,7 +488,7 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
           ) : (
             <p className="text-[13px] text-slate-600">
               {bars.length === 1
-                ? `The trend starts after the second scan${monitor.schedule ? ` (${formatScanDate(monitor.schedule.next_run_at, tz)})` : ''}.${bars[0].pinned ? ' This first scan is pinned as the starting-point map, so reports always compare back to it.' : ''}`
+                ? `The trend starts after the second scan${active ? ` (${formatScanDate(active.next_run_at, tz)})` : ''}.${bars[0].pinned ? ' This first scan is pinned as the starting-point map, so reports always compare back to it.' : ''}`
                 : 'Appears after the second scan.'}
             </p>
           )}

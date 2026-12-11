@@ -89,8 +89,9 @@ export function ordinal(n: number): string {
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** "Monthly · 15th, 12:00 clinic time" */
-export function describeSchedule(schedule: Pick<ScheduleInfo, 'frequency' | 'weekday' | 'time_of_day'> | null): string {
+export function describeSchedule(schedule: Pick<ScheduleInfo, 'frequency' | 'weekday' | 'time_of_day'> & { paused_at?: number | null } | null): string {
   if (!schedule) return 'Not scheduled';
+  if (schedule.paused_at != null) return `Scans paused (was ${describeSchedule({ ...schedule, paused_at: null }).replace(' · ', ', ')})`;
   if (schedule.frequency === 'monthly') return `Monthly · ${ordinal(schedule.weekday ?? 15)}, ${schedule.time_of_day} clinic time`;
   if (schedule.frequency === 'weekly') return `Weekly · ${WEEKDAYS[schedule.weekday ?? 1]}s, ${schedule.time_of_day} clinic time`;
   return `Daily · ${schedule.time_of_day} clinic time`;
@@ -363,7 +364,7 @@ export function keywordState(monitor: Pick<MonitorInfo, 'doneRuns' | 'pendingRun
   return monitor.pendingRun ? 'scanning' : 'waiting';
 }
 
-export type LocationStatus = 'tracking' | 'scanning' | 'first_scan_running' | 'first_scan_done' | 'waiting' | 'not_scheduled' | 'one_time';
+export type LocationStatus = 'tracking' | 'scanning' | 'first_scan_running' | 'first_scan_done' | 'waiting' | 'not_scheduled' | 'one_time' | 'paused';
 
 export function locationStatus(monitors: Array<Pick<MonitorInfo, 'doneRuns' | 'pendingRun' | 'schedule'>>): { status: LocationStatus; label: string } {
   const anyDone = monitors.some((m) => m.doneRuns > 0);
@@ -371,6 +372,8 @@ export function locationStatus(monitors: Array<Pick<MonitorInfo, 'doneRuns' | 'p
   if (anyPending) return anyDone ? { status: 'scanning', label: 'Scanning' } : { status: 'first_scan_running', label: 'First scan running' };
   // Scans but no schedule anywhere: one-time scans, e.g. a sales demo. They never become tracking.
   if (anyDone && monitors.every((m) => !m.schedule)) return { status: 'one_time', label: 'One-time scan' };
+  // Patch fork: every scheduled keyword paused (e.g. the client dropped SEO). History is kept.
+  if (monitors.some((m) => m.schedule) && monitors.every((m) => !m.schedule || m.schedule.paused_at != null)) return { status: 'paused', label: 'Scans paused' };
   if (!anyDone) {
     return monitors.some((m) => m.schedule) ? { status: 'waiting', label: 'Waiting for first scan' } : { status: 'not_scheduled', label: 'Not scheduled' };
   }
@@ -387,7 +390,7 @@ export function sharedGridConfig(monitors: Array<Pick<MonitorInfo, 'grid_size' |
 }
 
 /** The schedule the location's keywords share (most common), and whether they differ. */
-export function sharedSchedule(monitors: Array<Pick<MonitorInfo, 'schedule'>>): { schedule: ScheduleInfo | null; mixed: boolean; unscheduled: number; nextRunAt: number | null } {
+export function sharedSchedule(monitors: Array<Pick<MonitorInfo, 'schedule'>>): { schedule: ScheduleInfo | null; mixed: boolean; unscheduled: number; nextRunAt: number | null; paused: boolean } {
   const scheduled = monitors.map((m) => m.schedule).filter((s): s is ScheduleInfo => s != null);
   const key = (s: ScheduleInfo) => [s.frequency, s.weekday, s.time_of_day, s.queue_mode].join('|');
   const counts = new Map<string, { n: number; s: ScheduleInfo }>();
@@ -397,7 +400,10 @@ export function sharedSchedule(monitors: Array<Pick<MonitorInfo, 'schedule'>>): 
     schedule: best,
     mixed: counts.size > 1,
     unscheduled: monitors.length - scheduled.length,
-    nextRunAt: scheduled.length ? Math.min(...scheduled.map((s) => s.next_run_at)) : null,
+    // A paused schedule has no next scan.
+    nextRunAt: scheduled.some((s) => s.paused_at == null) ? Math.min(...scheduled.filter((s) => s.paused_at == null).map((s) => s.next_run_at)) : null,
+    /** Every scheduled keyword at the location is paused. */
+    paused: scheduled.length > 0 && scheduled.every((s) => s.paused_at != null),
   };
 }
 

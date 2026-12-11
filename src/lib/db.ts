@@ -827,6 +827,8 @@ function initSchema(db: Database.Database) {
   // window is measured from the slot, not from the last retry) and how many unclear posts it had.
   addColumnIfMissing(db, 'grid_schedules', 'ADD COLUMN retry_slot_at INTEGER');
   addColumnIfMissing(db, 'grid_schedules', 'ADD COLUMN unclear_posts INTEGER NOT NULL DEFAULT 0');
+  // Patch fork (Dec 2026): a paused schedule keeps its settings and history but the worker never claims it.
+  addColumnIfMissing(db, 'grid_schedules', 'ADD COLUMN paused_at INTEGER');
   addColumnIfMissing(db, 'reviews_tasks', 'ADD COLUMN meta TEXT');
   addColumnIfMissing(db, 'rank_checks', 'ADD COLUMN ai_overview INTEGER');
   addColumnIfMissing(db, 'rank_checks', 'ADD COLUMN top_results TEXT');
@@ -2256,9 +2258,9 @@ export function claimDueGridSchedules(now = Date.now(), maxClaims = Number.POSIT
     const db = getDbForProject(project.id);
     const rows = db.prepare(`SELECT series_id, keyword, target, center, grid_size, spacing_km, language,
       queue_mode, frequency, weekday, time_of_day, time_zone, next_run_at, retry_slot_at, unclear_posts FROM grid_schedules
-      WHERE next_run_at <= ? ORDER BY next_run_at ASC`).all(now) as Array<Parameters<typeof parseScheduleRow>[0] & { retry_slot_at: number | null; unclear_posts: number }>;
+      WHERE next_run_at <= ? AND paused_at IS NULL ORDER BY next_run_at ASC`).all(now) as Array<Parameters<typeof parseScheduleRow>[0] & { retry_slot_at: number | null; unclear_posts: number }>;
     // Patch fork: the claim clears the retry chain; retryClaimedGridSchedule writes it back if the slot is retried.
-    const claim = db.prepare('UPDATE grid_schedules SET next_run_at = ?, updated_at = ?, retry_slot_at = NULL, unclear_posts = 0 WHERE series_id = ? AND next_run_at = ?');
+    const claim = db.prepare('UPDATE grid_schedules SET next_run_at = ?, updated_at = ?, retry_slot_at = NULL, unclear_posts = 0 WHERE series_id = ? AND next_run_at = ? AND paused_at IS NULL');
     for (const row of rows) {
       if (due.length >= maxClaims) break;
       const schedule = parseScheduleRow(row);

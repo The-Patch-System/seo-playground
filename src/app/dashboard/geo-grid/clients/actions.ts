@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import {
-  addClient, addKeywordToLocation, addLocation, changeLocationRadius, deleteKeyword, deleteLocation, DEMO_PROJECT_ID, getLocation, LocationError, locationIdFor, requestRunNow,
+  addClient, addKeywordToLocation, addLocation, changeLocationRadius, deleteKeyword, deleteLocation, DEMO_PROJECT_ID, getLocation, LocationError, locationIdFor, pauseLocationScans, requestRunNow, resumeLocationScans,
   updateLocationSchedule, type LocationScheduleInput,
 } from '@/lib/grid-locations-db';
 import { getCredentials, gridSeriesId, saveGridSearchPendingForProject, type GridQueueMode, type GridScheduleFrequency, type GridSearchEntry } from '@/lib/db';
@@ -112,6 +112,30 @@ export async function updateScheduleAction(projectId: string, locationId: string
     if (result.updated === 0) return { message: 'No changes to save.' };
     const oneTime = result.oneTime ? ` ${result.oneTime} one-time ${result.oneTime === 1 ? 'scan was' : 'scans were'} left alone.` : '';
     return { message: `Saved for ${result.updated} ${result.updated === 1 ? 'keyword' : 'keywords'}.${oneTime}` };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** "Pause scans": stops the location's scheduled scans and keeps its maps and history (e.g. the client dropped SEO). */
+export async function pauseScansAction(projectId: string, locationId: string): Promise<ActionState> {
+  try {
+    const result = pauseLocationScans(projectId, locationId);
+    revalidatePath(clientUrl(projectId), 'layout');
+    if (result.changed === 0) return { message: 'Scans were already paused.' };
+    return { message: `Paused ${result.changed} ${result.changed === 1 ? 'keyword' : 'keywords'}. No more scheduled scans run here; every past scan is kept.` };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** "Resume scans": back on the saved schedule from the next regular slot. */
+export async function resumeScansAction(projectId: string, locationId: string): Promise<ActionState> {
+  try {
+    const result = resumeLocationScans(projectId, locationId);
+    revalidatePath(clientUrl(projectId), 'layout');
+    if (result.changed === 0) return { message: 'Scans were already running.' };
+    return { message: `Resumed ${result.changed} ${result.changed === 1 ? 'keyword' : 'keywords'}. The next scan runs on the regular schedule.` };
   } catch (error) {
     return failure(error);
   }

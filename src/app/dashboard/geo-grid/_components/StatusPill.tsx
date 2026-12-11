@@ -8,6 +8,7 @@ const STYLES: Record<LocationStatus, string> = {
   waiting: 'text-slate-600 bg-slate-100',
   not_scheduled: 'text-amber-800 bg-amber-50 dark:bg-amber-950 dark:text-amber-300',
   one_time: 'text-slate-700 bg-slate-100',
+  paused: 'text-amber-800 bg-amber-50 dark:bg-amber-950 dark:text-amber-300',
 };
 
 export default function StatusPill({ status, label }: { status: LocationStatus; label: string }) {

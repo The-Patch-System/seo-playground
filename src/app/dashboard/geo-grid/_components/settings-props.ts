@@ -31,6 +31,7 @@ export function locationSettingsProps(projectId: string, location: LocationGroup
     keywordCount: location.monitors.length,
     pastMapCount: location.pastMaps.length,
     oneTimeOnly: projectId === DEMO_PROJECT_ID || !location.monitors.some((m) => m.schedule),
+    paused: sharedSchedule(location.monitors).paused,
     radiusMi: sharedGridConfig(location.monitors.filter((m) => m.schedule)).radiusMi,
     scheduledKeywords: location.monitors.filter((m) => m.schedule).length,
     mapCostText: `about $${((sharedGridConfig(location.monitors).gridSize ?? 9) ** 2 * COST_PER_POINT).toFixed(2)}`,

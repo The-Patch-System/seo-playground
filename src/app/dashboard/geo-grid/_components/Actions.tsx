@@ -1,9 +1,10 @@
 'use client';
 
 import { useActionState, useEffect, useState, useTransition, type FormEvent } from 'react';
-import { Play, Plus, Settings } from 'lucide-react';
+import { Pause, Play, Plus, Settings } from 'lucide-react';
 import {
-  addClientAction, addKeywordAction, changeRadiusAction, deleteKeywordAction, deleteLocationAction, runNowAction, updateScheduleAction, type ActionState,
+  addClientAction, addKeywordAction, changeRadiusAction, deleteKeywordAction, deleteLocationAction, pauseScansAction, resumeScansAction, runNowAction,
+  updateScheduleAction, type ActionState,
 } from '../clients/actions';
 import Modal, { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, FormMessage, INPUT, LABEL, useKeepFormAction } from './Modal';
 import ScheduleFields, { type ScheduleDefaults } from './ScheduleFields';
@@ -315,6 +316,8 @@ export interface LocationSettingsProps {
   scheduledKeywords: number;
   /** "about $0.10" for one scan of one map. */
   mapCostText: string;
+  /** Every scheduled keyword here is paused. */
+  paused: boolean;
 }
 
 export function LocationSettingsButton(props: LocationSettingsProps) {
@@ -325,7 +328,53 @@ export function LocationSettingsButton(props: LocationSettingsProps) {
   );
 }
 
-function LocationSettings({ projectId, locationId, locationName, schedule, timeZone, gridText, keywordCount, pastMapCount, oneTimeOnly, radiusMi, scheduledKeywords, mapCostText }: LocationSettingsProps) {
+/**
+ * Pause / resume scans. Pausing is for a client who drops SEO: scheduled scans stop, but the maps, every
+ * past scan (the starting point too) and the schedule settings are kept, unlike Delete location.
+ */
+function PauseScans({ projectId, locationId, paused, scheduledKeywords }: { projectId: string; locationId: string; paused: boolean; scheduledKeywords: number }) {
+  const [state, dispatch, pending] = useActionState((paused ? resumeScansAction : pauseScansAction).bind(null, projectId, locationId), EMPTY);
+  const [, startTransition] = useTransition();
+  const [armed, setArmed] = useState(false);
+  const keywords = scheduledKeywords === 1 ? 'keyword' : `all ${scheduledKeywords} keywords`;
+
+  useEffect(() => { setArmed(false); }, [paused, state]);
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!paused && !armed) { setArmed(true); return; }
+    startTransition(() => dispatch());
+  };
+
+  return (
+    <section className="flex flex-col gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+      <h3 className="text-sm font-black">{paused ? 'Scans paused' : 'Pause scans'}</h3>
+      <p className="text-sm text-slate-600 dark:text-slate-400">
+        {paused
+          ? 'No scheduled scans run here. Every past scan is kept. Resuming picks the saved schedule back up from the next regular slot; missed weeks aren\'t made up.'
+          : 'For a client who drops SEO: stops the scheduled scans for this location but keeps every past scan (the starting point too) and the schedule settings. You can resume any time.'}
+      </p>
+      <form onSubmit={submit} className="flex flex-col gap-2">
+        <FormMessage state={state} />
+        {paused ? (
+          <button type="submit" disabled={pending} className={`${BTN_PRIMARY} self-start`}><Play className="h-4 w-4" aria-hidden="true" />{pending ? 'Resuming…' : 'Resume scans'}</button>
+        ) : !armed ? (
+          <button type="submit" className={`${BTN_SECONDARY} self-start`}><Pause className="h-4 w-4" aria-hidden="true" />Pause scans</button>
+        ) : (
+          <div role="alertdialog" aria-label="Confirm pausing scans" className="flex flex-col gap-2 rounded-xl bg-amber-50 p-3 dark:bg-amber-950">
+            <p className="text-sm font-black text-amber-900 dark:text-amber-200">Pause scans for {keywords} here? A scan already running still finishes.</p>
+            <div className="flex gap-2">
+              <button type="submit" disabled={pending} autoFocus className={BTN_PRIMARY}>{pending ? 'Pausing…' : 'Yes, pause scans'}</button>
+              <button type="button" disabled={pending} onClick={() => setArmed(false)} className={BTN_SECONDARY}>Cancel</button>
+            </div>
+          </div>
+        )}
+      </form>
+    </section>
+  );
+}
+
+function LocationSettings({ projectId, locationId, locationName, schedule, timeZone, gridText, keywordCount, pastMapCount, oneTimeOnly, radiusMi, scheduledKeywords, mapCostText, paused }: LocationSettingsProps) {
   const [saveState, save, saving] = useKeepFormAction(updateScheduleAction.bind(null, projectId, locationId), EMPTY);
   return (
     <div className="flex flex-col gap-5">
@@ -335,7 +384,10 @@ function LocationSettings({ projectId, locationId, locationName, schedule, timeZ
           <p className="text-sm text-slate-600 dark:text-slate-400">This location only has one-time scans, which are never scheduled. To track it, add it as a location on the client&apos;s page.</p>
         ) : (
           <form onSubmit={save} className="flex flex-col gap-3">
-            <p className="text-sm text-slate-600 dark:text-slate-400">Applies to every scheduled keyword at this location. Changing the day or time moves the next scan.</p>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Applies to every scheduled keyword at this location. Changing the day or time moves the next scan.
+              {paused && ' Scans are paused, so saving keeps them paused until you resume.'}
+            </p>
             <ScheduleFields
               defaults={schedule ?? { frequency: 'weekly', day: 3, time_of_day: '12:00', queue_mode: 'standard' }}
               timeZoneNote={`Clinic time (${timeZone})`}
@@ -346,11 +398,15 @@ function LocationSettings({ projectId, locationId, locationName, schedule, timeZ
         )}
       </section>
 
+      {!oneTimeOnly && <PauseScans projectId={projectId} locationId={locationId} paused={paused} scheduledKeywords={scheduledKeywords} />}
+
       <section className="flex flex-col gap-1.5 border-t border-slate-100 pt-4 dark:border-slate-800">
         <h3 className="text-sm font-black">Grid</h3>
         <p className="text-sm text-slate-700 dark:text-slate-300">{gridText}</p>
         {oneTimeOnly ? (
           <p className="text-xs text-slate-500">One-time scans keep the grid they ran with.</p>
+        ) : paused ? (
+          <p className="text-xs text-slate-500">Resume scans to change the radius (the new maps scan right away).</p>
         ) : (
           <ChangeRadiusForm projectId={projectId} locationId={locationId} radiusMi={radiusMi} scheduledKeywords={scheduledKeywords} mapCostText={mapCostText} />
         )}
@@ -359,7 +415,7 @@ function LocationSettings({ projectId, locationId, locationName, schedule, timeZ
       <DeleteConfirm
         expected={locationName}
         what="location"
-        detail={`Deletes all ${keywordCount} ${keywordCount === 1 ? 'keyword' : 'keywords'} at this location${pastMapCount ? ` and ${pastMapCount} past ${pastMapCount === 1 ? 'map' : 'maps'}` : ''}, every past scan (the starting points too) and the schedule.`}
+        detail={`Deletes all ${keywordCount} ${keywordCount === 1 ? 'keyword' : 'keywords'} at this location${pastMapCount ? ` and ${pastMapCount} past ${pastMapCount === 1 ? 'map' : 'maps'}` : ''}, every past scan (the starting points too) and the schedule.${oneTimeOnly ? '' : ' To stop scans but keep the history (e.g. the client dropped SEO), use Pause scans instead.'}`}
         action={deleteLocationAction.bind(null, projectId, locationId)}
       />
     </div>
