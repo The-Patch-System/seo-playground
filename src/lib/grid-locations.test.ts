@@ -1,5 +1,5 @@
 // Patch fork: location grouping, location writes and view models for the location-based Geo-grid UI.
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -236,6 +236,10 @@ describe('location schedule', () => {
 });
 
 describe('run now', () => {
+  // createMonitor and saveGridSchedule read the real clock, so pin it: both sides compute their slot from NOW.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it('queues once: a second click finds it already due, and the worker claims it once', () => {
     const p = project();
     const m = createMonitor({ project: p, keyword: 'pt', business: { name: 'Run PT', cid: '30' }, center: { lat: 40, lng: -75 }, schedule: { day_of_month: 15 } });
