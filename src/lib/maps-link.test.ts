@@ -40,6 +40,24 @@ describe('parseMapsInput', () => {
     });
   });
 
+  it('reads the opened listing, not the building floor listed before it (real link, Dec 16 2026)', () => {
+    const url = 'https://www.google.com/maps/place/Window+Designs+Inc/@35.9746254,-78.9587926,17z/data=!3m1!5s0x89ace6f6cb716269:0x8d84164fe18d7794!4m12!1m5!3m4!1s0x89ace6f6cb716269:0x8d84164fe18d7794!2s1!3b1!16s%2Fg%2F11mwkqrlqn!3m5!1s0x89ace3a391c38507:0xe75032c7e2efa52c!8m2!3d35.9746062!4d-78.9587172!16s%2Fg%2F1vp74n94?entry=ttu';
+    expect(parseMapsInput(url)).toEqual({
+      cid: BigInt('0xe75032c7e2efa52c').toString(),
+      center: '35.974606,-78.958717',
+      centerIsPin: true,
+      name: 'Window Designs Inc',
+    });
+  });
+
+  it('never pairs one place\'s pin with another place\'s CID', () => {
+    const first = '!3m6!1s0x1:0xaaaaaaaaaa!8m2!3d10.5!4d-20.5';
+    expect(parseMapsInput(`https://www.google.com/maps/place/B/data=!4m14!1m7${first}!3m5!1s0x2:0xbbbbbbbbbb!8m2!3d30.5!4d-40.5`))
+      .toMatchObject({ cid: String(0xbbbbbbbbbb), center: '30.500000,-40.500000', centerIsPin: true });
+    expect(parseMapsInput(`https://www.google.com/maps/place/B/data=!4m14!1m7${first}!3m5!1s0x2:0xbbbbbbbbbb`))
+      .toMatchObject({ cid: String(0xbbbbbbbbbb), center: null, centerIsPin: false });
+  });
+
   it('knows a Share short link needs expanding first', () => {
     expect(isShortMapsLink('https://maps.app.goo.gl/j6Ebso1fuLAx3usK9')).toBe(true);
     expect(isShortMapsLink(' https://goo.gl/maps/abc123 ')).toBe(true);

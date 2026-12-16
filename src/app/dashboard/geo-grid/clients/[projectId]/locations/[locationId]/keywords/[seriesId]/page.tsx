@@ -2,10 +2,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import {
-  getClient, getKeywordData, getRunsForLocation, LocationError, type KeywordData, type RunWithPoints,
+  DEMO_PROJECT_ID, getClient, getKeywordData, getRunsForLocation, listLocations, LocationError, type KeywordData, type RunWithPoints,
 } from '@/lib/grid-locations-db';
 import {
-  clinicTimeZone, compareKpis, competitorPoints, computeCompetitorRows, computeRings, deltaHigher, describeSchedule, formatScanDate,
+  clinicTimeZone, compareKpis, competitorPoints, computeCompetitorRows, computeRings, deltaHigher, describeSchedule, findSameNameListing, formatScanDate,
   formatScanDateTime, mapsUrl, pointMoves, rankColor, rankLabel, resolveCompare, trendBars, RANK_COLORS,
   type CompareMode, type CompetitorRow, type Delta, type KpiComparison, type PointMove,
 } from '@/lib/grid-locations';
@@ -126,6 +126,10 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
   const compareByKey = new Map(compareRows.map((row) => [row.isTarget ? 'you' : row.key, row]));
   const you = ownRows.find((row) => row.isTarget) ?? null;
   const rivals = ownRows.filter((row) => !row.isTarget);
+  // Demo scans share one project, so another demo of the same clinic is not a sister location.
+  const sameName = location.cid && !you
+    ? findSameNameListing(ownRows, location.name, projectId === DEMO_PROJECT_ID ? [] : listLocations(projectId).flatMap((l) => l.cid ?? []))
+    : null;
   const rings = selected ? computeRings(selected.points, monitor.grid_size, monitor.spacing_km) : [];
   const bars = trendBars(data.runs.filter((run) => run.status === 'done'));
   const pending = monitor.pendingRun;
@@ -265,6 +269,13 @@ export default async function KeywordPage({ params, searchParams }: { params: Pa
         ) : (
           <>
             {pending && <p className="mb-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-[13px] text-blue-900">A new scan is running ({pending.readyPoints}/{pending.totalPoints} points). This page refreshes by itself.</p>}
+            {sameName && (
+              <div role="note" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-950">
+                <b>This scan may have tracked the wrong listing.</b> {location.name} wasn&apos;t found, but a listing with the same name and a different Google CID is in the top 20 at {sameName.top20} of {total} points.{' '}
+                Open the <a href={mapsUrl(location.cid, location.name, location.center)} target="_blank" rel="noreferrer" className="font-bold text-blue-700 hover:text-blue-900">tracked listing ↗</a>{' '}
+                and the <a href={mapsUrl(sameName.cid, sameName.name, location.center)} target="_blank" rel="noreferrer" className="font-bold text-blue-700 hover:text-blue-900">listing on the map ↗</a> to check before sharing these numbers.
+              </div>
+            )}
             {kpis && <KpiRow kpis={kpis} total={total} />}
 
             {done.length > 1 ? (

@@ -309,6 +309,20 @@ export function computeCompetitorRows(points: GridPoint[]): CompetitorRow[] {
   return rows.sort((a, b) => b.visibility - a.visibility || a.avgRank - b.avgRank || a.name.localeCompare(b.name));
 }
 
+/**
+ * When the tracked business is nowhere on a scan, a listing with the same name but another CID means the
+ * scan probably tracked the wrong CID, so its zero isn't real. Pass the CIDs of the project's other
+ * locations: a sister clinic with the same name is not a mistake.
+ */
+export function findSameNameListing(rows: CompetitorRow[], name: string, siblingCids: Iterable<string> = []): CompetitorRow | null {
+  if (rows.some((row) => row.isTarget)) return null;
+  const plain = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  const wanted = plain(name);
+  if (!wanted) return null;
+  const siblings = new Set(siblingCids);
+  return rows.find((row) => row.cid != null && !siblings.has(row.cid) && plain(row.name) === wanted) ?? null;
+}
+
 // --- Rings ---
 
 export interface RingRow {

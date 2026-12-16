@@ -20,7 +20,7 @@ import {
   listLocationsWithLatest, locationIdFor, LocationError, MAX_KEYWORD_RUNS, requestRunNow, updateLocationSchedule,
 } from './grid-locations-db';
 import {
-  compareKpis, computeCompetitorRows, computeKpis, computeRings, deltaLower, describeSchedule, formatScanDate,
+  compareKpis, computeCompetitorRows, computeKpis, computeRings, deltaLower, describeSchedule, findSameNameListing, formatScanDate,
   locationStatus, rankBucket, rankLabel, resolveCompare, sharedGridConfig, competitorPoints, pointMoves, trendBars,
 } from './grid-locations';
 
@@ -507,6 +507,18 @@ describe('view models', () => {
     expect(rows.length).toBe(3 + 48);
     // Imported Semrush runs have no listings.
     expect(computeCompetitorRows(points(() => 3))).toEqual([]);
+  });
+
+  it('spots a scan that tracked the wrong CID: same name on the map, other CID', () => {
+    const item = (title: string, cid: string, is_target = false) => ({ rank_group: 3, title, cid, is_target });
+    const rows = (...items: ReturnType<typeof item>[]) => computeCompetitorRows(points(() => null, 5, () => ({ items })));
+    const missed = rows(item('NORTHSIDE  Physical Therapy', '8683'), item('Other PT', '2'));
+    expect(findSameNameListing(missed, 'Northside Physical Therapy')).toMatchObject({ cid: '8683', top20: 25 });
+    // A sister clinic with the same name, a partial name match, and a scan that found the business are all fine.
+    expect(findSameNameListing(missed, 'Northside Physical Therapy', ['8683'])).toBeNull();
+    expect(findSameNameListing(missed, 'Northside')).toBeNull();
+    expect(findSameNameListing(rows(item('Same', '1', true), item('Same', '2')), 'Same')).toBeNull();
+    expect(findSameNameListing([], 'Same')).toBeNull();
   });
 
   it('reports rings in miles and leaves failed points out', () => {
