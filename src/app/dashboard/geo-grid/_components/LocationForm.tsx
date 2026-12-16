@@ -25,6 +25,15 @@ function scheduleSummary(data: FormData): string {
   }
 }
 
+/** Opens the exact listing a CID belongs to, so anyone can see it's the right clinic before a scan is paid for. */
+function ListingLink({ cid, className }: { cid: string; className: string }) {
+  return (
+    <a href={`https://www.google.com/maps?cid=${cid}`} target="_blank" rel="noreferrer" className={className}>
+      Open this listing on Google Maps ↗
+    </a>
+  );
+}
+
 /**
  * Business + map center + grid, shared by Add location and the sales demo scan. The business comes
  * from the Google Maps search (name, CID and pin in one pick), or a pasted Google Maps link, or by
@@ -215,7 +224,16 @@ export default function LocationForm({ mode, action, submitLabel, pendingLabel, 
                 Google CID: {cid ? <strong>{cid}</strong> : <strong className="text-amber-700 dark:text-amber-300">missing</strong>}
                 {center && <> · Grid center: <strong>{center}</strong> (the listing&apos;s pin)</>}
               </p>
+              {cid.length >= MIN_CID_DIGITS && (
+                <ListingLink cid={cid} className="mt-2.5 inline-flex min-h-9 items-center rounded-[10px] border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-900 hover:border-emerald-500 dark:border-emerald-700 dark:bg-emerald-900 dark:text-emerald-50" />
+              )}
             </div>
+          )}
+
+          {name.trim() && cid.length >= MIN_CID_DIGITS && !business?.address && !lookingUp && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm font-semibold text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+              No address found for this listing. Open it on Google Maps and make sure it&apos;s the right clinic. If it isn&apos;t, search for the clinic above and pick it from the results.
+            </p>
           )}
 
           {name.trim() && !cid && (
@@ -322,7 +340,11 @@ export default function LocationForm({ mode, action, submitLabel, pendingLabel, 
           <dl className="mt-3 grid grid-cols-[150px_minmax(0,1fr)] gap-x-4 gap-y-1.5">
             <dt className="font-bold">Business</dt><dd>{name.trim()}</dd>
             <dt className="font-bold">Address</dt><dd>{business?.address || <span className="text-blue-900/70 dark:text-blue-200/70">Not known. The center is the pin from the pasted link; check it on the map.</span>}</dd>
-            <dt className="font-bold">Google CID</dt><dd>{cid || <span className="font-bold text-amber-700 dark:text-amber-300">None: matched by name only</span>}</dd>
+            <dt className="font-bold">Google CID</dt><dd>
+              {cid
+                ? <>{cid} · <ListingLink cid={cid} className="font-bold text-blue-700 underline hover:text-blue-900 dark:text-blue-200" /></>
+                : <span className="font-bold text-amber-700 dark:text-amber-300">None: matched by name only</span>}
+            </dd>
             <dt className="font-bold">Grid center</dt><dd>{center} (the listing&apos;s pin)</dd>
             <dt className="font-bold">Grid</dt><dd>{gridSize}×{gridSize}, {radiusMi} mi radius ({gridSize * gridSize} points)</dd>
             <dt className="font-bold">{keywordList.length === 1 ? 'Keyword' : `Keywords (${keywordList.length})`}</dt><dd>{keywordList.join(', ')}</dd>

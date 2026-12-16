@@ -40,17 +40,23 @@ export function parseMapsInput(raw: string): MapsLinkInfo | null {
   let decoded = text;
   try { decoded = decodeURIComponent(text); } catch { /* keep the raw text */ }
 
+  // A link can name several places: a clinic in a multi-storey building, opened from the map, lists the
+  // building's floor first and the clinic last. The listing the link opens is always the last "!1s<feature ID>",
+  // and its own pin comes after it.
+  const places = [...decoded.matchAll(/!1s0x[0-9a-f]+:0x[0-9a-f]+/gi)];
+  const listing = places.length ? decoded.slice(places[places.length - 1].index) : decoded;
+
   // cid= on Maps links, ludocid= on links from Google search results.
   let cid: string | null = decoded.match(/[?&](?:ludo)?cid=(\d{6,25})/)?.[1] ?? null;
   if (!cid) {
     // The feature ID "0x<hex>:0x<hex>": its second half is the CID in hex.
-    const hex = decoded.match(/0x[0-9a-f]+:0x([0-9a-f]+)/i)?.[1];
+    const hex = listing.match(/0x[0-9a-f]+:0x([0-9a-f]+)/i)?.[1];
     if (hex) cid = BigInt(`0x${hex}`).toString();
   }
 
   let center: string | null = null;
   let centerIsPin = false;
-  const pin = decoded.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+  const pin = listing.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
   if (pin) {
     center = coord(Number(pin[1]), Number(pin[2]));
     centerIsPin = center != null;

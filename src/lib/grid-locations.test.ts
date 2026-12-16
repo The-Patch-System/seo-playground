@@ -1,5 +1,5 @@
 // Patch fork: location grouping, location writes and view models for the location-based Geo-grid UI.
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -20,7 +20,7 @@ import {
   listLocationsWithLatest, locationIdFor, LocationError, MAX_KEYWORD_RUNS, requestRunNow, updateLocationSchedule,
 } from './grid-locations-db';
 import {
-  compareKpis, computeCompetitorRows, computeKpis, computeRings, deltaLower, describeSchedule, formatScanDate,
+  compareKpis, computeCompetitorRows, computeKpis, computeRings, deltaLower, describeSchedule, findSameNameListing, formatScanDate,
   locationStatus, rankBucket, rankLabel, resolveCompare, sharedGridConfig, competitorPoints, pointMoves, trendBars,
 } from './grid-locations';
 
@@ -236,6 +236,10 @@ describe('location schedule', () => {
 });
 
 describe('run now', () => {
+  // createMonitor and saveGridSchedule read the real clock, so pin it: both sides compute their slot from NOW.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it('queues once: a second click finds it already due, and the worker claims it once', () => {
     const p = project();
     const m = createMonitor({ project: p, keyword: 'pt', business: { name: 'Run PT', cid: '30' }, center: { lat: 40, lng: -75 }, schedule: { day_of_month: 15 } });
@@ -507,6 +511,18 @@ describe('view models', () => {
     expect(rows.length).toBe(3 + 48);
     // Imported Semrush runs have no listings.
     expect(computeCompetitorRows(points(() => 3))).toEqual([]);
+  });
+
+  it('spots a scan that tracked the wrong CID: same name on the map, other CID', () => {
+    const item = (title: string, cid: string, is_target = false) => ({ rank_group: 3, title, cid, is_target });
+    const rows = (...items: ReturnType<typeof item>[]) => computeCompetitorRows(points(() => null, 5, () => ({ items })));
+    const missed = rows(item('NORTHSIDE  Physical Therapy', '8683'), item('Other PT', '2'));
+    expect(findSameNameListing(missed, 'Northside Physical Therapy')).toMatchObject({ cid: '8683', top20: 25 });
+    // A sister clinic with the same name, a partial name match, and a scan that found the business are all fine.
+    expect(findSameNameListing(missed, 'Northside Physical Therapy', ['8683'])).toBeNull();
+    expect(findSameNameListing(missed, 'Northside')).toBeNull();
+    expect(findSameNameListing(rows(item('Same', '1', true), item('Same', '2')), 'Same')).toBeNull();
+    expect(findSameNameListing([], 'Same')).toBeNull();
   });
 
   it('reports rings in miles and leaves failed points out', () => {
